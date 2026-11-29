@@ -12,6 +12,8 @@
 # Every run happens in its own directory below --out (eeprom.bin, logs-mockup/, the
 # console output and summary.json of the run), so runs can go in parallel.
 #
+# More commands to reproduce the experiments: windWaypointCampaign.md
+#
 # Example (after `make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y`):
 #   python support/simulation/windWaypointCampaign.py --jobs 4
 #   python support/simulation/windWaypointCampaign.py --modes learn_off --winds 0,3,0 --waypoint-time 60
