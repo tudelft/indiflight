@@ -1385,6 +1385,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_POSITION_THRUST_ATTENUATION,     VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, use_spf_attenuation) },
     { PARAM_NAME_POSITION_STICK_TAKEOVER,         VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, stick_takeover) },
     { PARAM_NAME_POSITION_ATTITUDE_MAPPING,       VAR_UINT8 | PROFILE_POSITION_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_POSITION_ATTITUDE_MAPPING }, PG_POSITION_PROFILE, offsetof(positionProfile_t, attitude_mapping) },
+    { PARAM_NAME_POSITION_WAYPOINTS_INTO_WIND,    VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, waypoints_into_wind) },
 #endif
 
 #ifdef USE_EKF

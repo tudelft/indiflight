@@ -52,7 +52,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 2);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 3);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -77,6 +77,7 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->weathervane_min_v = 200;
         p->use_spf_attenuation = 1;
         p->stick_takeover = 1;
+        p->waypoints_into_wind = 0;
 #if defined(INDI_IS_TAILSITTER) || defined(LEARNER_IS_TAILSITTER)
         p->attitude_mapping = POSITION_ATTITUDE_MAPPING_DF;
 #else
@@ -96,7 +97,7 @@ static biquadFilter_t posVelFilter[3];
 
 // Edit this plan and POSITION_WAYPOINT_COUNT to define an automatic flight.
 // The plan is flown in WAYPOINT_MODE (BOXWAYPOINTS, on top of POSITION_MODE).
-#define POSITION_WAYPOINT_COUNT 7
+#define POSITION_WAYPOINT_COUNT 16
 static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = { 
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 10.f, .heading = DEGREES_TO_RADIANS(161.f) },
     // { .location = { .V = { .X = 0.f,  .Y =  100.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
@@ -106,32 +107,30 @@ static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = {
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
 
-    { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 4.f, .heading = DEGREES_TO_RADIANS(161.f) },
-    { .location = { .V = { .X = -94.55f, .Y = 52.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X = -62.00f, .Y = 147.11f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X = 127.11f, .Y = 82.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X = 94.55f, .Y = -12.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
+    // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 4.f, .heading = DEGREES_TO_RADIANS(161.f) },
+    // { .location = { .V = { .X = -94.55f, .Y = 52.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = -62.00f, .Y = 147.11f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 127.11f, .Y = 82.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 94.55f, .Y = -12.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
 
-  
-
-    // { .location = { .V = { .X = +0.0f,  .Y =    0.f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf },
-    // { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
-    // { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
-    // { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
-    // { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
-    // { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
-    // { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
-    // { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
-    // { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf }
+    { .location = { .V = { .X = +0.0f,  .Y =    0.f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf }
 
 };
 
@@ -139,15 +138,57 @@ static unsigned int activeWaypointIndex;
 static bool waypointRunActive;  // waypoints drive the position setpoint in this loop
 static bool waypointResumable;  // false: next engagement of WAYPOINT_MODE starts at the first waypoint
 
+// With position_waypoints_into_wind, the plan above is turned about the NED
+// origin so that its upwind bearing (the direction of the legs that should be
+// flown as headwind legs) points to where the wind estimate (wind_estimator.c)
+// says the wind comes from. Headings turn with it. The turn is latched when a
+// plan is started from its first waypoint, so it does not change mid-flight. It
+// stays 0 if the setting is off or there is no valid wind estimate then.
+// The plan above is written for a leg bearing of 45 deg (NE) being the headwind leg.
+#define POSITION_WAYPOINTS_UPWIND_BEARING_RAD (0.25f * M_PIf)
+static float waypointTurn;    // rad, added to the bearing of every waypoint
+static float waypointTurnSin; // sinf(waypointTurn)
+static float waypointTurnCos; // cosf(waypointTurn)
+
+static void latchWaypointTurn(void)
+{
+    float turn = 0.f;
+#ifdef USE_TRAJECTORY_TRACKER
+    const windEstimate_t *wind = getWindEstimate();
+    if (posRuntime.waypoints_into_wind && (wind->state & (WIND_EST_VALID_POS | WIND_EST_VALID_NEG))) {
+        turn = DEGREES_TO_RADIANS(wind->dirDeg) - POSITION_WAYPOINTS_UPWIND_BEARING_RAD;
+    }
+#endif
+    waypointTurn = turn;
+    waypointTurnSin = sinf(turn);
+    waypointTurnCos = cosf(turn);
+}
+
+// plan entry as flown: location and heading turned by waypointTurn
+static positionWaypoint_t getWaypoint(unsigned int index)
+{
+    positionWaypoint_t waypoint = positionWaypoints[index];
+    if (waypointTurn != 0.f) {
+        const float north = waypoint.location.V.X;
+        const float east = waypoint.location.V.Y;
+        waypoint.location.V.X = waypointTurnCos * north - waypointTurnSin * east;
+        waypoint.location.V.Y = waypointTurnSin * north + waypointTurnCos * east;
+        if (waypoint.heading >= 0.f) { // negative: yaw is free
+            waypoint.heading = fmodf(waypoint.heading + waypointTurn + 4.f * M_PIf, 2.f * M_PIf);
+        }
+    }
+    return waypoint;
+}
+
 static bool isWaypointReached(unsigned int index)
 {
-    const positionWaypoint_t *waypoint = &positionWaypoints[index];
-    const float northError = waypoint->location.V.X - posEstNed.V.X;
-    const float eastError = waypoint->location.V.Y - posEstNed.V.Y;
-    const float downError = waypoint->location.V.Z - posEstNed.V.Z;
+    const positionWaypoint_t waypoint = getWaypoint(index);
+    const float northError = waypoint.location.V.X - posEstNed.V.X;
+    const float eastError = waypoint.location.V.Y - posEstNed.V.Y;
+    const float downError = waypoint.location.V.Z - posEstNed.V.Z;
     const float horizontalDistance = sqrtf(northError * northError + eastError * eastError);
 
-    return (horizontalDistance <= waypoint->tolerance) && (fabsf(downError) <= waypoint->heightTolerance);
+    return (horizontalDistance <= waypoint.tolerance) && (fabsf(downError) <= waypoint.heightTolerance);
 }
 
 // WAYPOINT_MODE runs on top of POSITION_MODE (it is only enabled by core.c while
@@ -171,6 +212,7 @@ static void updateWaypointMode(void)
     if (waypointMode && !waypointModePrev) {
         if (!waypointResumable) {
             activeWaypointIndex = 0;
+            latchWaypointTurn();
         }
         waypointResumable = true;
     } else if (!waypointMode && waypointModePrev && positionMode && ARMING_FLAG(ARMED)) {
@@ -188,8 +230,9 @@ static void updateWaypointMode(void)
         activeWaypointIndex++;
     }
 
-    const float heading = positionWaypoints[activeWaypointIndex].heading;
-    posSpNed.pos = positionWaypoints[activeWaypointIndex].location;
+    const positionWaypoint_t activeWaypoint = getWaypoint(activeWaypointIndex);
+    const float heading = activeWaypoint.heading;
+    posSpNed.pos = activeWaypoint.location;
     posSpNed.valid = true;
     posSpNed.trackPsi = heading >= 0.f;
     if (posSpNed.trackPsi) {
@@ -237,6 +280,7 @@ void initPositionRuntime(void) {
     posRuntime.weathervane_min_v = p->weathervane_min_v * 0.01f;
     posRuntime.use_spf_attenuation = (bool) p->use_spf_attenuation;
     posRuntime.stick_takeover = (bool) p->stick_takeover;
+    posRuntime.waypoints_into_wind = (bool) p->waypoints_into_wind;
 
     posRuntime.attitude_mapping = (position_attitude_mapping_t) p->attitude_mapping;
 

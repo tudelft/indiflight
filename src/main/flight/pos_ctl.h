@@ -56,6 +56,7 @@ typedef struct positionProfile_s {
     uint8_t use_spf_attenuation;  // bool: enable correcting thrust setpoint if target attitude has not yet been reached
     uint8_t stick_takeover;       // bool: moving the sticks while armed aborts automatic flight (manual takeover)
     uint8_t attitude_mapping;     // position_attitude_mapping_t: acceleration setpoint to attitude/thrust (pos_att_*.c)
+    uint8_t waypoints_into_wind;  // bool: turn the waypoint plan so its headwind legs point into the estimated wind (needs a valid wind estimate)
     // --- inaccessible from CLI / dump files for now
     uint16_t vert_max_iterm; // cm/s
     uint16_t horz_max_iterm; // cm/s
@@ -91,6 +92,7 @@ typedef struct positionRuntime_s {
     bool use_spf_attenuation;
     bool stick_takeover;
     position_attitude_mapping_t attitude_mapping;
+    bool waypoints_into_wind;
     bool arrest_motion; // if true, command zero velocity until it is reached
     bool arrest_z_motion_only; // if true, only command zero velocity in z direction
 } positionRuntime_t;

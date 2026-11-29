@@ -4,6 +4,11 @@
 # one or both yaw directions. With --analyse, the log is decoded afterwards and
 # the estimate compared with the true wind direction.
 #
+# With --waypoints, the craft then flies the waypoint plan of flight/pos_ctl.c
+# (WAYPOINT_MODE). With position_waypoints_into_wind = 1 in the profile, the plan
+# is turned so that its fast legs are flown into the estimated wind. The log is
+# checked for a crash (ground contact, divergence) and the legs for headwind.
+#
 # Example (after `make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y`):
 #   python support/simulation/windSpinTailsitterSim.py \
 #       --sil obj/main/indiflight_MOCKUP.so \
@@ -64,6 +69,8 @@ if __name__=="__main__":
     parser.add_argument("--spin-revs", required=False, type=float, default=1.5, help="Revolutions per spin direction")
     parser.add_argument("--spin-dirs", required=False, choices=["pos", "neg", "both"], default="both", help="Yaw direction(s): pos, neg, or pos then neg")
     parser.add_argument("--hover-time", required=False, type=float, default=10., help="Seconds after launch before spinning")
+    parser.add_argument("--waypoints", required=False, action="store_true", help="After the spin, stop it and fly the waypoint plan of pos_ctl.c (WAYPOINT_MODE)")
+    parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
     parser.add_argument("--analyse", required=False, action="store_true", help="Decode the log afterwards and print the wind estimate (needs indiflight_log_tools, sil only)")
     args = parser.parse_args()
 
@@ -223,7 +230,16 @@ if __name__=="__main__":
     spin_time = args.spin_revs * 2.*np.pi / spin_rate # per direction
     dt = 0.000125 # 8kHz
     t_spin = t_launch + args.hover_time
-    T = t_spin + len(spin_dirs) * spin_time + 2. # s
+    t_spin_end = t_spin + len(spin_dirs) * spin_time
+    T = t_spin_end + 2. # s
+    if args.waypoints:
+        if sil is None:
+            raise ArgumentTypeError("--waypoints only works for SIL")
+        T = t_spin_end + 2. + args.waypoint_time
+    t_waypoints = t_spin_end + 2. # s
+    waypoints_on = False
+    waypoints_done_t = None
+    trace = [] # t, position, velocity, wind, quaternion, airspeed (every 10 ms)
     dt_rt = None if args.no_real_time else 1*dt
     armed = False
     spin_phase = -1 # index into spin_dirs, -1: not started
@@ -255,6 +271,23 @@ if __name__=="__main__":
                 sil.mockup.sendKeyboard('4') # stop spin, the estimator holds its estimate
                 stopped = True
 
+        if args.waypoints and sil is not None:
+            if not waypoints_on and sim.t > t_waypoints:
+                print(f"\nt={sim.t:.1f}s: waypoints")
+                sil.mockup.enableFlightMode(flightModeFlags.WAYPOINT_MODE)
+                waypoints_on = True
+            elif waypoints_on and waypoints_done_t is None and i % 800 == 0 \
+                    and not (sil.mockup.flightModeFlags.value & flightModeFlags.WAYPOINT_MODE):
+                waypoints_done_t = sim.t # firmware switches the mode off when the plan is finished
+                print(f"\nt={sim.t:.1f}s: waypoints finished")
+            if i % 80 == 0:
+                trace.append(np.concatenate(([sim.t], tail.xI, tail.vI, tail.windI, tail.q, tail.vBa)))
+            if waypoints_done_t is not None and sim.t > waypoints_done_t + 3.:
+                break
+            if not np.all(np.isfinite(tail.xI)):
+                print(f"\nt={sim.t:.1f}s: state is NaN, stopping")
+                break
+
         sim.tick(dt)
 
     #%% analysis
@@ -264,7 +297,8 @@ if __name__=="__main__":
         from indiflight_log_tools import IndiflightLog
         logfile = sorted(glob.glob("logs-mockup/LOG*.BFL"))[-1]
         d = IndiflightLog(logfile).data
-        r = d.iloc[-1]
+        log_df = d
+        r = d[d["wind_state"] > 0].iloc[-1] # the estimator resets at disarm
         state = int(r["wind_state"])
         est = np.degrees(r["wind_dir"]) % 360.
         err = (est - wind_from + 180.) % 360. - 180.
@@ -273,3 +307,43 @@ if __name__=="__main__":
         print(f"  tilt {np.degrees(np.arcsin(min(1., np.hypot(r['wind_tilt[0]'], r['wind_tilt[1]'])))):.1f} deg, "
               f"body bias fwd {r['wind_bias[0]']:+.3f} right {r['wind_bias[1]']:+.3f}, "
               f"swept +{np.degrees(r['wind_swept[0]']):.0f} / -{np.degrees(r['wind_swept[1]']):.0f} deg")
+
+    #%% waypoint flight: crash check and headwind
+    if args.waypoints and sil is not None:
+        tr = np.array(trace)
+        t_wp = tr[:, 0] >= t_waypoints
+        wp = tr[t_wp]
+        print("\n--- waypoint flight ---")
+        if len(wp) == 0:
+            print("no waypoint data")
+        else:
+            x, v, q, va = wp[:, 1:4], wp[:, 4:7], wp[:, 10:14], wp[:, 14:17]
+            finite = bool(np.all(np.isfinite(tr[:, 1:])))
+            zmax = np.nanmax(wp[:, 3])
+            xy_far = np.nanmax(np.hypot(x[:, 0], x[:, 1]))
+            crashed = (not finite) or zmax > -0.2 or xy_far > 30.
+            print(f"crashed: {crashed} (finite {finite}, lowest point {-zmax:.2f} m above ground, farthest from origin {xy_far:.1f} m)")
+            print(f"flight time {wp[-1, 0] - wp[0, 0]:.1f} s, plan finished: {waypoints_done_t is not None}")
+            speed = np.hypot(v[:, 0], v[:, 1])
+            fast = speed > 6.
+            print(f"max ground speed {speed.max():.1f} m/s, max airspeed {np.linalg.norm(va, axis=1).max():.1f} m/s, altitude {-x[:, 2].min():.2f}..{-x[:, 2].max():.2f} m")
+            if np.any(fast):
+                brg = np.degrees(np.arctan2(v[fast, 1], v[fast, 0])) % 360.
+                off = (brg - wind_from + 180.) % 360. - 180.
+                print(f"fast legs ({fast.sum()} samples): ground track bearing relative to the wind-from direction: median {np.median(off):+.1f} deg, "
+                      f"within 20 deg: {100.*np.mean(np.abs(off) < 20.):.0f} %")
+            else:
+                print("never faster than 6 m/s")
+
+        # what the plan did, from the log: waypoint switches and the distance to the active waypoint
+        if args.waypoints and len(wp) > 0:
+            lw = log_df[log_df["timeS"] >= t_waypoints]
+            sp = lw[["posSp[0]", "posSp[1]", "posSp[2]"]].to_numpy()
+            ps = lw[["pos[0]", "pos[1]", "pos[2]"]].to_numpy()
+            switches = np.flatnonzero(np.linalg.norm(np.diff(sp, axis=0), axis=1) > 0.05) + 1
+            hdist = np.hypot(*(sp - ps)[:, :2].T)
+            t_end = lw["timeS"].to_numpy()
+            print(f"waypoint switches in the log: {len(switches)} (16 in a full plan, 15 switches); last switch at t={t_end[switches[-1]] - t_waypoints:.1f} s after start" if len(switches) else "no waypoint switch in the log")
+            last = t_end > t_end[-1] - 5.
+            print(f"last 5 s: horizontal distance to the active waypoint {hdist[last].mean():.2f} m (tolerance 0.5), height error {np.abs((sp - ps)[last, 2]).mean():.2f} m")
+            print(f"height error over the whole flight: max {np.abs((sp - ps)[:, 2]).max():.2f} m, rms {np.sqrt(np.mean((sp - ps)[:, 2]**2)):.2f} m")
