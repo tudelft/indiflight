@@ -1308,10 +1308,7 @@ void updateLearnedParameters(indiProfile_t* indi, positionProfile_t* pos) {
     // pos->vert_max_v_down = 100; // cm/s
     // pos->vert_max_a_up = 1000; // cm/s/s
     // pos->vert_max_a_down = 500; // cm/s/s
-#ifdef LEARNER_IS_TAILSITTER
-    pos->vert_max_a_up = 2500; // cm/s/s
-    pos->vert_max_a_down = 500; // cm/s/s
-#endif
+    // the limits (speeds, accelerations, tilt) are not learned: they come from the profile
     // pos->vert_max_iterm = 100; // cm/s/s
     // fudge factor 0.5f, maybe try to see what happens with lower zeta_attitude
     pos->yaw_p = (uint8_t) 

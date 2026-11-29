@@ -10,7 +10,8 @@
 # For the first wind, every mode is also flown with position_waypoints_into_wind = 0.
 #
 # Every run happens in its own directory below --out (eeprom.bin, logs-mockup/, the
-# console output and summary.json of the run), so runs can go in parallel.
+# console output and summary.json of the run), so runs can go in parallel. The blackbox
+# log of each run is also copied to <out>/<run name>.BFL.
 #
 # More commands to reproduce the experiments: windWaypointCampaign.md
 #
@@ -38,9 +39,11 @@
 
 import argparse
 import csv
+import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -109,6 +112,10 @@ def run_one(run, args, out_dir):
         proc = subprocess.run(cmd, cwd=wd, stdout=log, stderr=subprocess.STDOUT,
                               env={**os.environ, "PYTHONUNBUFFERED": "1"})
     result = dict(run, returncode=proc.returncode, wall_s=round(time.time() - t0, 1))
+    logs = sorted(glob.glob(os.path.join(wd, "logs-mockup", "LOG*.BFL")))
+    if logs:
+        shutil.copy(logs[-1], os.path.join(out_dir, run["name"] + ".BFL")) # all logs in one place
+        result["log"] = run["name"] + ".BFL"
     try:
         with open(os.path.join(wd, "summary.json")) as f:
             result.update(json.load(f))

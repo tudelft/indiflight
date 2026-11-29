@@ -55,8 +55,10 @@ python support/simulation/windWaypointCampaign.py --modes learn_fx3 learn_timeou
     --variant "hardcode_forces=learner_hardcode_linear_forces=1;learner_hardcode_g1_fx=306;learner_hardcode_g1_fy=0;learner_hardcode_g1_fz=-1872"
 ```
 
-## Pitfall
+## Notes
 
-For tailsitters `updateLearnedParameters()` (`flight/learner.c`) overwrites `vert_max_a_up` (2500) and
-`vert_max_a_down` (500) of the learned position profile. `pp2.position_max_downwards_accel` has no
-effect: the vertical acceleration setpoint stays saturated at 5 m/s^2.
+- The blackbox log of every run is also copied to `<out>/<run name>.BFL`.
+- Position profile 2 (learned) has the same limits as profile 0 in `DarkO_ThrowToHover.txt`. The learner only
+  writes the gains and yaw_p. Until it was changed, `updateLearnedParameters()` also overwrote `vert_max_a_up`
+  (2500) and `vert_max_a_down` (500) for tailsitters: the vertical acceleration setpoint stayed saturated at
+  5 m/s^2, and with learning at 5 m/s wind the craft climbed away (the `pp2.` experiments above were run with that).
