@@ -71,7 +71,7 @@ if __name__=="__main__":
     parser.add_argument("--hover-time", required=False, type=float, default=10., help="Seconds after launch before spinning")
     parser.add_argument("--waypoints", required=False, action="store_true", help="After the spin, stop it and fly the waypoint plan of pos_ctl.c (WAYPOINT_MODE)")
     parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
-    parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6. Can be repeated")
+    parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6, or pp2.position_max_downwards_accel=1000 for position profile 2. Can be repeated")
     parser.add_argument("--summary-json", required=False, type=str, metavar="FILE", help="Write the analysis results (needs --analyse) as JSON")
     parser.add_argument("--analyse", required=False, action="store_true", help="Decode the log afterwards and print the wind estimate (needs indiflight_log_tools, sil only)")
     args = parser.parse_args()
@@ -186,7 +186,16 @@ if __name__=="__main__":
         sil.mockup.load_profile( args.sil_profile_txt ) if args.sil_profile_txt else None
         for setting in args.set:
             name, value = setting.split("=", 1)
-            sil.mockup.issueCliCommand(f"set {name.strip()} = {value.strip()}")
+            name = name.strip()
+            profile_cmd = None
+            if name.startswith("pp") and "." in name: # pp2.position_max_downwards_accel: setting of position profile 2
+                prefix, name = name.split(".", 1)
+                profile_cmd = int(prefix[2:])
+            if profile_cmd is not None:
+                sil.mockup.issueCliCommand(f"positionprofile {profile_cmd}")
+            sil.mockup.issueCliCommand(f"set {name} = {value.strip()}")
+            if profile_cmd is not None:
+                sil.mockup.issueCliCommand("positionprofile 0")
         sil.mockup.setLogging( not args.no_sil_log )
         sil.mockup.initUros()
 

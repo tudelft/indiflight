@@ -60,22 +60,23 @@ def wind_name(wind):
 
 def build_runs(args):
     runs = []
-    for mode in args.modes:
-        for i, wind in enumerate(args.winds):
-            variants = [("", [])]
-            if i == 0 and not args.no_off_variant:
-                variants.append(("_headwind_off", []))
-            for suffix, extra in variants:
-                extra = list(extra)
-                if mode == "learn_timeout":
-                    extra += ["--set", f"learner_flight_timeout_ms={args.timeout_ms}"]
-                runs.append({
-                    "name": f"{mode}_{wind_name(wind)}{suffix}",
-                    "mode": mode,
-                    "wind": wind,
-                    "into_wind": suffix == "",
-                    "args": MODES[mode] + extra,
-                })
+    for vname, vsets in args.variants:
+          for mode in args.modes:
+            for i, wind in enumerate(args.winds):
+                variants = [("", [])]
+                if i == 0 and not args.no_off_variant:
+                    variants.append(("_headwind_off", []))
+                for suffix, extra in variants:
+                    extra = list(extra) + [a for s in vsets for a in ("--set", s)]
+                    if mode == "learn_timeout":
+                        extra += ["--set", f"learner_flight_timeout_ms={args.timeout_ms}"]
+                    runs.append({
+                        "name": f"{vname + '_' if vname else ''}{mode}_{wind_name(wind)}{suffix}",
+                        "mode": mode,
+                        "wind": wind,
+                        "into_wind": suffix == "",
+                        "args": MODES[mode] + extra,
+                    })
     return runs
 
 
@@ -151,10 +152,16 @@ if __name__ == "__main__":
     p.add_argument("--waypoint-time", type=float, default=180., help="Longest time in seconds to fly the waypoint plan")
     p.add_argument("--timeout-ms", type=int, default=1000, help="learner_flight_timeout_ms for learn_timeout")
     p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="CLI setting for all runs, after the profile, e.g. learner_position_i_ratio=25. Can be repeated")
+    p.add_argument("--variant", action="append", default=[], metavar="NAME=SET;SET;..", help="Run everything once more per variant, with these settings (separated by ;, see --set). Without any: one run without extra settings. Can be repeated")
     p.add_argument("--no-off-variant", action="store_true", help="Skip the position_waypoints_into_wind = 0 run for the first wind")
     p.add_argument("--dry-run", action="store_true", help="Only list the runs")
     args = p.parse_args()
 
+    args.variants = []
+    for v in args.variant:
+        vname, _, vsets = v.partition("=")
+        args.variants.append((vname, [x for x in vsets.split(";") if x]))
+    args.variants = args.variants or [("", [])]
     args.winds = [[float(v) for v in w.split(",")] for w in args.winds]
     if any(len(w) != 3 for w in args.winds):
         p.error("--winds needs N,E,D triples")
