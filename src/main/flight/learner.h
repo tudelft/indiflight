@@ -69,6 +69,7 @@ typedef struct learnerConfig_s {
     int16_t hardcodeG1Fy;       // used if hardcodeLinearForces. same units as indi_act_g1_fy, 0 is a valid value
     uint8_t fxIncremental;      // multirotor only. 1: identify effectiveness from increments (modular_drone), 0: global model (tailsitter branch)
     uint16_t flightTimeoutMs;   // ms of learning after the probing ended, for the modes with LEARN_AFTER_PROBING_TIMEOUT
+    uint8_t positionIRatio;     // % : learned position profile integral gain as a percentage of its D gain (horizontal and vertical)
 } learnerConfig_t;
 
 PG_DECLARE(learnerConfig_t, learnerConfig);

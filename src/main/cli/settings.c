@@ -1435,6 +1435,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_LEARNER_MODE_ACT,          VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 7 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeAct) },
     { PARAM_NAME_LEARNER_MODE_HOVER,        VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 7 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeHover) },
     { PARAM_NAME_LEARNER_FLIGHT_TIMEOUT_MS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, UINT16_MAX }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, flightTimeoutMs) },
+    { PARAM_NAME_LEARNER_POSITION_I_RATIO, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, positionIRatio) },
     { PARAM_NAME_LEARNER_MIX_CONTROL_AFTER_MS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, UINT16_MAX }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, mixControlAfterMs) },
     { PARAM_NAME_LEARNER_INIT_FROM_PROFILE_FX,  VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, initFromProfileFx) },
     { PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, initFromProfileAct) },

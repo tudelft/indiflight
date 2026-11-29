@@ -97,6 +97,7 @@ def run_one(run, args, out_dir):
            "--wind", *[str(v) for v in run["wind"]],
            "--waypoint-time", str(args.waypoint_time),
            "--summary-json", os.path.join(wd, "summary.json"),
+           *[a for s in args.set for a in ("--set", s)],
            *run["args"]]
     t0 = time.time()
     with open(os.path.join(wd, "console.txt"), "w") as log:
@@ -147,8 +148,9 @@ if __name__ == "__main__":
     p.add_argument("--modes", nargs="+", choices=list(MODES), default=list(MODES), help="Learner modes to run")
     p.add_argument("--winds", nargs="+", default=["0,3,0", "3,0,0", "0,5,0", "0,0,0"], metavar="N,E,D",
                    help="Wind velocities in NED, m/s (where the air moves TO)")
-    p.add_argument("--waypoint-time", type=float, default=120., help="Longest time in seconds to fly the waypoint plan")
+    p.add_argument("--waypoint-time", type=float, default=180., help="Longest time in seconds to fly the waypoint plan")
     p.add_argument("--timeout-ms", type=int, default=1000, help="learner_flight_timeout_ms for learn_timeout")
+    p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="CLI setting for all runs, after the profile, e.g. learner_position_i_ratio=25. Can be repeated")
     p.add_argument("--no-off-variant", action="store_true", help="Skip the position_waypoints_into_wind = 0 run for the first wind")
     p.add_argument("--dry-run", action="store_true", help="Only list the runs")
     args = p.parse_args()

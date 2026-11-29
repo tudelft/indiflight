@@ -3000,6 +3000,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_ACT, "%d",  learnerConfig()->modeAct);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_HOVER, "%d",  learnerConfig()->modeHover);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_FLIGHT_TIMEOUT_MS, "%d",  learnerConfig()->flightTimeoutMs);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_POSITION_I_RATIO, "%d",  learnerConfig()->positionIRatio);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MIX_CONTROL_AFTER_MS, "%d",  learnerConfig()->mixControlAfterMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_INIT_FROM_PROFILE_FX, "%d",  learnerConfig()->initFromProfileFx);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT, "%d",  learnerConfig()->initFromProfileAct);

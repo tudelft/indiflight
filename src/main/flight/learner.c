@@ -73,7 +73,7 @@ learning_query_state_t learningQueryState = LEARNING_QUERY_IDLE;
 #define LEARNER_DEFAULT(multirotor, tailsitter) (multirotor)
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 7);
+PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 8);
 PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig, 
     .modeProbing = (uint8_t) (LEARN_PROBING_AFTER_CATAPULT | LEARN_PROBING_AFTER_THROW),
     // in-flight learning (LEARN_DURING_FLIGHT) is available, but off by default for all crafts
@@ -111,6 +111,7 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .hardcodeG1Fy = 0,
     .fxIncremental = LEARNER_DEFAULT(true, false),
     .flightTimeoutMs = 1000,
+    .positionIRatio = 10,
 );
 
 // extern
@@ -1283,7 +1284,7 @@ void updateLearnedParameters(indiProfile_t* indi, positionProfile_t* pos) {
     pos->horz_d = (uint8_t)
         constrainf(10.f * learnRun.gains[LEARNER_LOOP_HORIZONTAL_VELOCITY],
             1.f, 255.f);
-    pos->horz_i = pos->horz_d / 10; // fudge factor: by lack of better option at this point
+    pos->horz_i = (uint8_t) constrainu((uint32_t) pos->horz_d * config->positionIRatio / 100, 0, 255); // I gain as a fraction of D: by lack of better option at this point
     if ((config->zetaVelocityVert == 0) || (config->zetaPositionVert == 0)) {
         // modular_drone: vertical gains same as horizontal
         pos->vert_p = pos->horz_p;
@@ -1296,7 +1297,7 @@ void updateLearnedParameters(indiProfile_t* indi, positionProfile_t* pos) {
         pos->vert_d = (uint8_t)
             constrainf(10.f * learnRun.gains[LEARNER_LOOP_VERTICAL_VELOCITY],
                 1.f, 255.f);
-        pos->vert_i = pos->vert_d / 10; // fudge factor: by lack of better option at this point
+        pos->vert_i = (uint8_t) constrainu((uint32_t) pos->vert_d * config->positionIRatio / 100, 0, 255);
     }
 
     // pos->horz_max_v = 250; // cm/s

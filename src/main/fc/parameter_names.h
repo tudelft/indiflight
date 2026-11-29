@@ -265,6 +265,7 @@
 #define PARAM_NAME_LEARNER_MODE_HOVER "learner_mode_hover"
 #define PARAM_NAME_LEARNER_MIX_CONTROL_AFTER_MS "learner_mix_control_after_ms"
 #define PARAM_NAME_LEARNER_FLIGHT_TIMEOUT_MS "learner_flight_timeout_ms"
+#define PARAM_NAME_LEARNER_POSITION_I_RATIO "learner_position_i_ratio"
 #define PARAM_NAME_LEARNER_INIT_FROM_PROFILE_FX "learner_init_from_profile_fx"
 #define PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT "learner_init_from_profile_act"
 #define PARAM_NAME_LEARNER_ACT_MASK "learner_act_mask"
