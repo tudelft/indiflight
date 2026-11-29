@@ -307,6 +307,7 @@ if __name__=="__main__":
     #%% analysis
     summary = {"wind_ned": [float(x) for x in w], "wind_from_deg": float(wind_from), "learn": bool(args.learn),
                "settings": list(args.set), "waypoints": bool(args.waypoints)}
+    log_df = None  # the decoded log, only with --analyse
     if args.analyse and sil is not None and not args.no_sil_log:
         import glob
         sil.mockup.disarm() # flushes the log
@@ -360,8 +361,8 @@ if __name__=="__main__":
             else:
                 print("never faster than 6 m/s")
 
-        # what the plan did, from the log: waypoint switches and the distance to the active waypoint
-        if args.waypoints and len(wp) > 0:
+        # what the plan did, from the log (needs --analyse): waypoint switches and the distance to the active waypoint
+        if args.waypoints and len(wp) > 0 and log_df is not None:
             lw = log_df[log_df["timeS"] >= t_waypoints]
             sp = lw[["posSp[0]", "posSp[1]", "posSp[2]"]].to_numpy()
             ps = lw[["pos[0]", "pos[1]", "pos[2]"]].to_numpy()
