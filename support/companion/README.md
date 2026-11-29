@@ -82,3 +82,35 @@ It resyncs on the sync byte after a bad CRC or a false sync. Ideas for the rest:
 
 Nothing here talks back to the FC. If the Pi must act on its analysis, use a separate, authenticated path
 (e.g. MSP set commands) and treat everything from the stream as advisory.
+
+## Model identification: `aero_id/`
+
+`aero_id/` reads bbstream's CSV from a pipe and fits the tailsitter model: actuation, phi-theory aero and elevon
+freestream, in one fit with the structure of `tailsitterGlobalPhi.py`. It also estimates the wind speed and refines
+the onboard wind direction estimate. Flight phases come from the `fc_phase` log field. Deploy it with the same
+container as bbstream. See `aero_id/README.md`.
+
+## Return path to the FC (proposal, not implemented)
+
+Options for sending a fit (about 60 floats, every few seconds at most) back to the FC:
+
+| option | verdict |
+|---|---|
+| **A. RX line of the blackbox UART**, the same `0xA5` packets in reverse | **recommended**: no new wire or UART, the Pi already has the packet code and a CRC16 |
+| B. a new pi-protocol message (`FUNCTION_TELEMETRY_PI`, already RXTX on `serial 0` in `DarkO_ThrowToHover.txt`) | only if that port goes to this Pi too: the Zero 2 W has one header UART, and the 2 Mbaud stream uses it. Its CRC8 is weak for 250 B |
+| C. MSP v2 (`0x40xx`) on a second FC UART, Pi soft-serial TX | workable at about 115200 TX; soft RX is unreliable, so the ack still goes via the log. Needs chunking (192 B inbuf) |
+| D. MSP on the blackbox port | impossible while logging: `blackboxOpen()` releases MSP on a shared port |
+| E. MSP over USB VCP to the Pi's OTG port | works, but the cable and back-feeding are ugly on a small craft |
+
+Sketch of A:
+- **Port.** `blackbox_io.c` opens the port `MODE_RXTX` when packets are on (today `MODE_TX`).
+- **Parsing.** A new `flight/ext_model.c` drains and parses in a low-priority task, never in the inner loop.
+  - Uplink packets carry flag `0x4000` in `len`.
+  - The payload is `'M' | ver | layout_id u16 | fit_id u16 | chunk | nchunks | data`.
+  - The reassembled block is `nparams u16 | float[nparams] | flags u16 | crc16`, about 256 B in 2 chunks.
+- **Pacing.** The Pi sends at most one packet per 10 ms (`UART_RX_BUFFER_SIZE` is 128 by default) and retransmits until it sees the ack.
+- **Checks and swap.** The FC checks the block CRC, layout, `isfinite` and bounds against the profile, then swaps a double buffer (the scheduler is cooperative, so the swap is atomic).
+- **Use.** A setting: 0 off, 1 shadow (validate and ack only), 2 apply.
+  - The model is applied only outside the learner query, the prober, the catapult and the throw idle hold.
+  - It reverts at disarm. No PG or EEPROM writes in flight.
+- **Ack.** Two blackbox fields, `ext_model_id` and `ext_model_status`, so the ack also stays in the log.

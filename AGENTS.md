@@ -108,6 +108,32 @@ python support/simulation/windSpinTailsitterSim.py --sil obj/main/indiflight_MOC
     --wind 0 3 0 --spin-dirs both --analyse
 ```
 
+## Companion model identification (aero_id)
+
+`support/companion/aero_id/` (Python + numpy, runs on the Pi on bbstream's CSV) fits the
+tailsitter model with the structure of `tailsitterGlobalPhi.py` (`tailsitter_id/global_phi.py`):
+actuation + phi-theory aero + elevon freestream in one linear fit from per-phase Gram matrices
+(`aero_id/model.py`). The aero regressors follow `tailsitter_id/aero_fit.py`: change them together.
+Wind speed and phi are grids, evaluated in full, then refined exactly from a buffer of the filtered
+samples (`aero_id/pipeline.py`, `Estimator`). The wind direction is searched locally (at most
+`--max-dir-change`) around `--wind-dir` or the onboard `wind_dir` in the stream; `--wind-speed`
+fixes the wind for tests. d0 comes from the pitch actuation.
+
+Phases come from the `fc_phase` blackbox field (`blackboxFcPhase()` in `blackbox.c`: throw,
+learner query and catapult state + 1, ARMED, POSITION/WAYPOINT/LEARNER_MODE, throw idle hold);
+if those states or flags change, update `aero_id/phases.py`. The learner query probes in
+`DELAY` and `ACTIVE` alike. If the sim craft in `windSpinTailsitterSim.py` changes, update the
+true values in `aero_id/sim_aero_id.py`. Checks:
+
+```sh
+python3 support/companion/aero_id/selftest.py           # numpy only, also on the Pi
+python support/companion/aero_id/test_aero_id.py LOG.BFL --wind 0 3 0   # vs the reference code
+python support/companion/aero_id/sim_aero_id.py --winds "0,3,0;2,2,0"   # SIL end to end vs truth
+```
+
+`test_aero_id.py` needs a SIL log from `windSpinTailsitterSim.py --throw --learn --waypoints`.
+Deploy with the cross-compiler container like bbstream (`--wd=support/companion/aero_id`).
+
 ## Adding or modifying a blackbox log signal
 
 Logged signals (per-loop fields, as opposed to header values) are defined only in
