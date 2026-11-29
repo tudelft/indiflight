@@ -401,6 +401,7 @@ set position_vertical_d = 83
 set position_max_horizontal_speed = 1500
 set position_max_horizontal_accel = 1200
 set position_max_horizontal_iterm = 1000   # cm/s, limit of the integrated velocity error (times s)
+set position_max_vertical_iterm = 500   # cm/s. The default 50 pinned the body z integral and left a steady offset in wind
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
@@ -436,6 +437,7 @@ positionprofile 2
 set position_max_horizontal_speed = 1500
 set position_max_horizontal_accel = 1200
 set position_max_horizontal_iterm = 1000
+set position_max_vertical_iterm = 500
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000

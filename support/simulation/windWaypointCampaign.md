@@ -62,3 +62,6 @@ python support/simulation/windWaypointCampaign.py --modes learn_fx3 learn_timeou
   writes the gains and yaw_p. Until it was changed, `updateLearnedParameters()` also overwrote `vert_max_a_up`
   (2500) and `vert_max_a_down` (500) for tailsitters: the vertical acceleration setpoint stayed saturated at
   5 m/s^2, and with learning at 5 m/s wind the craft climbed away (the `pp2.` experiments above were run with that).
+- `position_max_vertical_iterm` (default 50 cm/s) limits the body z integral of the velocity error. For the tailsitter the
+  horizontal error along the heading ends up there, and the default pinned it at 0.5 (times `vert_i`), which left a
+  steady offset of about 1 m in wind and made the waypoints stall. `DarkO_ThrowToHover.txt` uses 500.
