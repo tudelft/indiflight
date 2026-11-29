@@ -132,7 +132,7 @@ make -j $processes # TODO: make the thread count a parameter that can be passed 
 # TODO: error handling, so we dont upload failed builds
 
 # upload if necessary
-if [ -n $deploy ]
+if [ -n "$deploy" ]
 then
     # resolve remote host (prefer REMOTE_NAME over REMOTE_IP)
     if [[ -z $REMOTE_HOST ]]; then
@@ -158,5 +158,4 @@ else
 fi
 
 echo "finished"
-echo $deploy
 exit 0
