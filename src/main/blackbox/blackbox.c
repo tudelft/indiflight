@@ -472,6 +472,8 @@ static const blackboxDeltaFieldDefinition_t blackboxMainFields[] = {
     {"localQuat",      1, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
     {"localQuat",      2, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
     {"localQuat",      3, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
+    // flight phase for companion analysis, see blackboxFcPhase()
+    {"fc_phase",      -1, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
 
 #ifdef USE_TELEMETRY_PI
     {"latest_key_pressed", -1, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(UNSIGNED_VB), CONDITION(POS)},
@@ -851,6 +853,7 @@ typedef struct blackboxMainState_s {
     int16_t velSp[XYZ_AXIS_COUNT]; 
     int16_t accSp[XYZ_AXIS_COUNT]; // will be cm/s/s, so this is fine
     int16_t localQuat[4]; // will be quaternion
+    uint32_t fc_phase;    // bit field, see blackboxFcPhase()
 #ifdef USE_TELEMETRY_PI
     uint8_t latest_key_pressed;
 #endif
@@ -1151,6 +1154,38 @@ static void blackboxSetState(BlackboxState newState)
     blackboxState = newState;
 }
 
+#ifdef USE_LOCAL_POSITION
+// fc_phase: what the flight controller is doing, so that a companion can segment the
+// flight (support/companion/aero_id). States are stored + 1, so 0 = idle / not compiled.
+//   bits 0-2  throwState + 1          (throw.h, THROW_STATE_*)
+//   bits 3-5  learningQueryState + 1  (learner.h, LEARNING_QUERY_*)
+//   bits 6-8  catapultState + 1       (catapult.h, CATAPULT_*)
+//   bit  9    ARMED
+//   bit  10   POSITION_MODE
+//   bit  11   WAYPOINT_MODE (the flag, so the auto-off at the end of the plan shows)
+//   bit  12   LEARNER_MODE
+//   bit  13   throwHoldsIdle()
+static uint32_t __attribute__((unused)) blackboxFcPhase(void)
+{
+    uint32_t p = 0;
+#ifdef USE_THROW_TO_ARM
+    p |= ((uint32_t) (throwState + 1) & 0x7);
+    p |= throwHoldsIdle() ? (1u << 13) : 0;
+#endif
+#ifdef USE_LEARNER
+    p |= ((uint32_t) (learningQueryState + 1) & 0x7) << 3;
+#endif
+#ifdef USE_CATAPULT
+    p |= ((uint32_t) (catapultState + 1) & 0x7) << 6;
+#endif
+    p |= ARMING_FLAG(ARMED) ? (1u << 9) : 0;
+    p |= FLIGHT_MODE(POSITION_MODE) ? (1u << 10) : 0;
+    p |= FLIGHT_MODE(WAYPOINT_MODE) ? (1u << 11) : 0;
+    p |= FLIGHT_MODE(LEARNER_MODE) ? (1u << 12) : 0;
+    return p;
+}
+#endif
+
 static void writeIntraframe(void)
 {
     blackboxMainState_t *blackboxCurrent = blackboxHistory[0];
@@ -1303,6 +1338,7 @@ static void writeIntraframe(void)
         blackboxWriteSigned16VBArray(blackboxCurrent->velSp, XYZ_AXIS_COUNT);
         blackboxWriteSigned16VBArray(blackboxCurrent->accSp, XYZ_AXIS_COUNT);
         blackboxWriteSigned16VBArray(blackboxCurrent->localQuat, 4);
+        blackboxWriteUnsignedVB(blackboxCurrent->fc_phase);
 #ifdef USE_TELEMETRY_PI
         blackboxWriteUnsignedVB(blackboxCurrent->latest_key_pressed);
 #endif
@@ -1649,6 +1685,7 @@ static void writeInterframe(void)
 
         arraySubInt16(deltas16, blackboxCurrent->localQuat, blackboxLast->localQuat, 4);
         blackboxWriteSigned16VBArray(deltas16, 4);
+        blackboxWriteSignedVB((int32_t) (blackboxCurrent->fc_phase - blackboxLast->fc_phase));
 
 #ifdef USE_TELEMETRY_PI
         blackboxWriteUnsignedVB(blackboxCurrent->latest_key_pressed - blackboxLast->latest_key_pressed);
@@ -2190,6 +2227,7 @@ static void loadMainState(timeUs_t currentTimeUs)
     blackboxCurrent->localQuat[1] = lrintf(posMeasNed.quat.x * UNIT_FLOAT_TO_SIGNED16VB);
     blackboxCurrent->localQuat[2] = lrintf(posMeasNed.quat.y * UNIT_FLOAT_TO_SIGNED16VB);
     blackboxCurrent->localQuat[3] = lrintf(posMeasNed.quat.z * UNIT_FLOAT_TO_SIGNED16VB);
+    blackboxCurrent->fc_phase = blackboxFcPhase();
 #ifdef USE_TELEMETRY_PI
     blackboxCurrent->latest_key_pressed = lrintf(latestKeyPressed());
 #endif

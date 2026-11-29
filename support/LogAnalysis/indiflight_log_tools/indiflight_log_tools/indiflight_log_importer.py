@@ -720,6 +720,11 @@ class IndiflightLog(object):
                 # bits: 1 sampling, 2 positive-spin fit valid,
                 # 4 negative-spin fit valid (both: spin offset cancelled)
                 data[col] = data[col].astype(int)
+            elif col == 'fc_phase':
+                # bit field, blackbox.c:blackboxFcPhase(): bits 0-2 throwState+1,
+                # 3-5 learningQueryState+1, 6-8 catapultState+1, 9 armed,
+                # 10 POSITION_MODE, 11 WAYPOINT_MODE, 12 LEARNER_MODE, 13 idle hold
+                data[col] = data[col].astype(int)
             elif col.startswith('ekf_acc_b'):
                 # ekf_acc_b[0..2]: mm/s^2 -> m/s^2
                 data[col] /= 1000.
