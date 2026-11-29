@@ -57,9 +57,9 @@ typedef struct positionProfile_s {
     uint8_t stick_takeover;       // bool: moving the sticks while armed aborts automatic flight (manual takeover)
     uint8_t attitude_mapping;     // position_attitude_mapping_t: acceleration setpoint to attitude/thrust (pos_att_*.c)
     uint8_t waypoints_into_wind;  // bool: turn the waypoint plan so its headwind legs point into the estimated wind (needs a valid wind estimate)
-    // --- inaccessible from CLI / dump files for now
+    // --- inaccessible from CLI / dump files for now (horz_max_iterm: see position_max_horizontal_iterm)
     uint16_t vert_max_iterm; // cm/s
-    uint16_t horz_max_iterm; // cm/s
+    uint16_t horz_max_iterm; // cm/s, integral of the velocity error (times s)
 } positionProfile_t;
 
 typedef struct positionWaypoint_s {

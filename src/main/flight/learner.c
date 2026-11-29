@@ -73,7 +73,7 @@ learning_query_state_t learningQueryState = LEARNING_QUERY_IDLE;
 #define LEARNER_DEFAULT(multirotor, tailsitter) (multirotor)
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 6);
+PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 7);
 PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig, 
     .modeProbing = (uint8_t) (LEARN_PROBING_AFTER_CATAPULT | LEARN_PROBING_AFTER_THROW),
     // in-flight learning (LEARN_DURING_FLIGHT) is available, but off by default for all crafts
@@ -110,6 +110,7 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .hardcodeG1Fx = 0,
     .hardcodeG1Fy = 0,
     .fxIncremental = LEARNER_DEFAULT(true, false),
+    .flightTimeoutMs = 1000,
 );
 
 // extern
@@ -769,8 +770,6 @@ static NOINLINE void learnerApplyProfiles(bool learning) { // not FAST_CODE: ITC
 FAST_CODE
 #endif
 void updateLearner(timeUs_t current) {
-    UNUSED(current);
-
     const learnerConfig_t *config = learnerConfig();
 
     bool airborne = ARMING_FLAG(ARMED)
@@ -801,22 +800,40 @@ void updateLearner(timeUs_t current) {
     updateLearningFilters();
     learnerTimings.filters = cmpTimeUs(micros(), learnerTimings.start);
 
+    // time of the end of the probing (the falling edge of the excitation), for LEARN_AFTER_PROBING_TIMEOUT
+    static bool probingWasRunning = false;
+    static timeUs_t probingEndedAtUs = 0; // 0: probing not ended in this flight
+    bool probing = proberRuntime.isGenRunning;
+
     // if we are not armed, we do not learn
     if (!airborne) {
+        probingWasRunning = false;
+        probingEndedAtUs = 0;
         learnerRetuneIndiFilters(); // in-flight learning ended
         return;
     }
 
-    bool probing = proberRuntime.isGenRunning;
+    if (probing) {
+        probingWasRunning = true;
+        probingEndedAtUs = 0;
+    } else if (probingWasRunning) {
+        probingWasRunning = false;
+        probingEndedAtUs = current ? current : 1;
+    }
+    const bool inTimeoutAfterProbing = (probingEndedAtUs != 0)
+        && (cmpTimeUs(current, probingEndedAtUs) < (timeDelta_t) (1000 * (uint32_t) config->flightTimeoutMs));
 
     bool learnFx = (config->modeFx & LEARN_DURING_FLIGHT && !proberRuntime.isInitialized)
-        || ((config->modeFx & LEARN_DURING_PROBING) && probing);
+        || ((config->modeFx & LEARN_DURING_PROBING) && probing)
+        || ((config->modeFx & LEARN_AFTER_PROBING_TIMEOUT) && inTimeoutAfterProbing);
 
     bool learnAct = (config->modeAct & LEARN_DURING_FLIGHT && !proberRuntime.isInitialized)
-        || ((config->modeAct & LEARN_DURING_PROBING) && probing);
+        || ((config->modeAct & LEARN_DURING_PROBING) && probing)
+        || ((config->modeAct & LEARN_AFTER_PROBING_TIMEOUT) && inTimeoutAfterProbing);
 
     bool learnHover = (config->modeHover & LEARN_DURING_FLIGHT && !proberRuntime.isInitialized)
-        || ((config->modeHover & LEARN_DURING_PROBING) && probing);
+        || ((config->modeHover & LEARN_DURING_PROBING) && probing)
+        || ((config->modeHover & LEARN_AFTER_PROBING_TIMEOUT) && inTimeoutAfterProbing);
 
     // between launch and the start of the excitation (prober_pre_delay_ms):
     // wait 100ms for the motors to spool down, then learn the imu position

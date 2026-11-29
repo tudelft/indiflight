@@ -71,6 +71,8 @@ if __name__=="__main__":
     parser.add_argument("--hover-time", required=False, type=float, default=10., help="Seconds after launch before spinning")
     parser.add_argument("--waypoints", required=False, action="store_true", help="After the spin, stop it and fly the waypoint plan of pos_ctl.c (WAYPOINT_MODE)")
     parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
+    parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6. Can be repeated")
+    parser.add_argument("--summary-json", required=False, type=str, metavar="FILE", help="Write the analysis results (needs --analyse) as JSON")
     parser.add_argument("--analyse", required=False, action="store_true", help="Decode the log afterwards and print the wind estimate (needs indiflight_log_tools, sil only)")
     args = parser.parse_args()
 
@@ -182,6 +184,9 @@ if __name__=="__main__":
     #%% indiflight configuration, if software in the loop
     if sil is not None:
         sil.mockup.load_profile( args.sil_profile_txt ) if args.sil_profile_txt else None
+        for setting in args.set:
+            name, value = setting.split("=", 1)
+            sil.mockup.issueCliCommand(f"set {name.strip()} = {value.strip()}")
         sil.mockup.setLogging( not args.no_sil_log )
         sil.mockup.initUros()
 
@@ -291,6 +296,8 @@ if __name__=="__main__":
         sim.tick(dt)
 
     #%% analysis
+    summary = {"wind_ned": [float(x) for x in w], "wind_from_deg": float(wind_from), "learn": bool(args.learn),
+               "settings": list(args.set), "waypoints": bool(args.waypoints)}
     if args.analyse and sil is not None and not args.no_sil_log:
         import glob
         sil.mockup.disarm() # flushes the log
@@ -302,6 +309,9 @@ if __name__=="__main__":
         state = int(r["wind_state"])
         est = np.degrees(r["wind_dir"]) % 360.
         err = (est - wind_from + 180.) % 360. - 180.
+        summary.update(logfile=logfile, wind_state=state, wind_est_deg=float(est), wind_est_error_deg=float(err),
+                       wind_est_std_deg=float(np.degrees(r['wind_dir_std'])),
+                       wind_tilt_deg=float(np.degrees(np.arcsin(min(1., np.hypot(r['wind_tilt[0]'], r['wind_tilt[1]']))))))
         print(f"\n{logfile}: wind_state {state} (valid +: {bool(state & 2)}, -: {bool(state & 4)})")
         print(f"  wind from: true {wind_from:.1f} deg, estimated {est:.1f} +- {np.degrees(r['wind_dir_std']):.1f} deg (error {err:+.1f})")
         print(f"  tilt {np.degrees(np.arcsin(min(1., np.hypot(r['wind_tilt[0]'], r['wind_tilt[1]'])))):.1f} deg, "
@@ -322,14 +332,20 @@ if __name__=="__main__":
             zmax = np.nanmax(wp[:, 3])
             xy_far = np.nanmax(np.hypot(x[:, 0], x[:, 1]))
             crashed = (not finite) or zmax > -0.2 or xy_far > 30.
+            summary.update(crashed=bool(crashed), min_height_m=float(-zmax), max_dist_from_origin_m=float(xy_far),
+                           plan_finished=waypoints_done_t is not None,
+                           plan_time_s=float(waypoints_done_t - t_waypoints) if waypoints_done_t is not None else None,
+                           flight_time_s=float(wp[-1, 0] - wp[0, 0]))
             print(f"crashed: {crashed} (finite {finite}, lowest point {-zmax:.2f} m above ground, farthest from origin {xy_far:.1f} m)")
             print(f"flight time {wp[-1, 0] - wp[0, 0]:.1f} s, plan finished: {waypoints_done_t is not None}")
             speed = np.hypot(v[:, 0], v[:, 1])
             fast = speed > 6.
+            summary.update(max_ground_speed=float(speed.max()), max_airspeed=float(np.linalg.norm(va, axis=1).max()))
             print(f"max ground speed {speed.max():.1f} m/s, max airspeed {np.linalg.norm(va, axis=1).max():.1f} m/s, altitude {-x[:, 2].min():.2f}..{-x[:, 2].max():.2f} m")
             if np.any(fast):
                 brg = np.degrees(np.arctan2(v[fast, 1], v[fast, 0])) % 360.
                 off = (brg - wind_from + 180.) % 360. - 180.
+                summary.update(headwind_median_deg=float(np.median(off)), headwind_within_20deg_pct=float(100.*np.mean(np.abs(off) < 20.)))
                 print(f"fast legs ({fast.sum()} samples): ground track bearing relative to the wind-from direction: median {np.median(off):+.1f} deg, "
                       f"within 20 deg: {100.*np.mean(np.abs(off) < 20.):.0f} %")
             else:
@@ -343,7 +359,16 @@ if __name__=="__main__":
             switches = np.flatnonzero(np.linalg.norm(np.diff(sp, axis=0), axis=1) > 0.05) + 1
             hdist = np.hypot(*(sp - ps)[:, :2].T)
             t_end = lw["timeS"].to_numpy()
+            last = t_end > t_end[-1] - 5.
+            summary.update(waypoint_switches=int(len(switches)), last_switch_s=float(t_end[switches[-1]] - t_waypoints) if len(switches) else None,
+                           final_dist_m=float(hdist[last].mean()), height_err_max_m=float(np.abs((sp - ps)[:, 2]).max()),
+                           height_err_rms_m=float(np.sqrt(np.mean((sp - ps)[:, 2]**2))))
             print(f"waypoint switches in the log: {len(switches)} (16 in a full plan, 15 switches); last switch at t={t_end[switches[-1]] - t_waypoints:.1f} s after start" if len(switches) else "no waypoint switch in the log")
             last = t_end > t_end[-1] - 5.
             print(f"last 5 s: horizontal distance to the active waypoint {hdist[last].mean():.2f} m (tolerance 0.5), height error {np.abs((sp - ps)[last, 2]).mean():.2f} m")
             print(f"height error over the whole flight: max {np.abs((sp - ps)[:, 2]).max():.2f} m, rms {np.sqrt(np.mean((sp - ps)[:, 2]**2)):.2f} m")
+
+    if args.summary_json:
+        import json
+        with open(args.summary_json, "w") as f:
+            json.dump(summary, f, indent=1)

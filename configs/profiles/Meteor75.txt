@@ -393,6 +393,7 @@ set position_vertical_d = 40
 # max velocities in cm/s and cm/s^2
 set position_max_horizontal_speed = 2000
 set position_max_horizontal_accel = 10000
+set position_max_horizontal_iterm = 500
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 500
 set position_max_upwards_accel = 2000
@@ -420,6 +421,7 @@ positionprofile 2
 # set position_horizontal_d = 45
 set position_max_horizontal_speed = 500
 set position_max_horizontal_accel = 1000
+set position_max_horizontal_iterm = 500
 set position_max_tilt = 40
 # set position_vertical_p = 63
 # set position_vertical_i = 4
@@ -473,6 +475,7 @@ set learner_mode_fx = 2
 set learner_mode_act = 2
 set learner_mode_hover = 2
 set learner_mix_control_after_ms = 65535  # never add control to the excitation
+set learner_flight_timeout_ms = 1000       # ms of learning after the probing, with bit 4 in learner_mode_fx/act/hover
 set learner_init_from_profile_fx = 0
 set learner_init_from_profile_act = 0
 set learner_act_mask = 15

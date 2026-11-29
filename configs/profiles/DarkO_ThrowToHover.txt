@@ -391,7 +391,7 @@ positionprofile 0
 
 # gains * 10
 set position_horizontal_p = 25
-set position_horizontal_i = 5
+set position_horizontal_i = 10
 set position_horizontal_d = 22
 set position_vertical_p = 214
 set position_vertical_i = 5
@@ -400,6 +400,7 @@ set position_vertical_d = 83
 # max velocities in cm/s and cm/s^2
 set position_max_horizontal_speed = 1500
 set position_max_horizontal_accel = 1200
+set position_max_horizontal_iterm = 1000   # cm/s, limit of the integrated velocity error (times s)
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
@@ -427,6 +428,7 @@ positionprofile 2
 # set position_horizontal_d = 45
 set position_max_horizontal_speed = 500
 set position_max_horizontal_accel = 1000
+set position_max_horizontal_iterm = 1000
 set position_max_tilt = 40
 # set position_vertical_p = 63
 # set position_vertical_i = 4
@@ -439,7 +441,7 @@ set position_max_downwards_accel = 500
 set position_weathervane_p = 0
 set position_use_thrust_attenuation = 1
 set position_attitude_mapping = NDI    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
-set position_waypoints_into_wind = 0   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
+set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 
 
 ## ----- SET DEFAULT PROFILES
@@ -474,12 +476,13 @@ set throw_to_arm_idle_before_throw = 0
 set throw_to_arm_allow_manual_modes = 0
 
 # learner modes. probing bits: 1 in flight, 2 after throw, 4 after catapult
-#                fx/act/hover bits: 1 during flight (not probing), 2 during probing
+#                fx/act/hover bits: 1 during flight (not probing), 2 during probing, 4 for learner_flight_timeout_ms after probing
 set learner_mode_probing = 6
-set learner_mode_fx = 3       # 2: during probing only (in-flight learning off, bit 1)
+set learner_mode_fx = 3       # bits: 1 in flight, 2 during probing, 4 for learner_flight_timeout_ms after probing (6: probing + timeout)
 set learner_mode_act = 2
 set learner_mode_hover = 2
 set learner_mix_control_after_ms = 1000   # add control to the excitation after this time
+set learner_flight_timeout_ms = 1000       # ms of learning after the probing, with bit 4 in learner_mode_fx/act/hover
 set learner_init_from_profile_fx = 0
 set learner_init_from_profile_act = 0
 set learner_act_mask = 65535

@@ -68,6 +68,7 @@ typedef struct learnerConfig_s {
     int16_t hardcodeG1Fx;       // used if hardcodeLinearForces. same units as indi_act_g1_fx, 0 is a valid value
     int16_t hardcodeG1Fy;       // used if hardcodeLinearForces. same units as indi_act_g1_fy, 0 is a valid value
     uint8_t fxIncremental;      // multirotor only. 1: identify effectiveness from increments (modular_drone), 0: global model (tailsitter branch)
+    uint16_t flightTimeoutMs;   // ms of learning after the probing ended, for the modes with LEARN_AFTER_PROBING_TIMEOUT
 } learnerConfig_t;
 
 PG_DECLARE(learnerConfig_t, learnerConfig);
@@ -86,6 +87,7 @@ typedef enum learning_mode_e {
     LEARNING_OFF                    = 0,
     LEARN_DURING_FLIGHT             = 1 << 0,
     LEARN_DURING_PROBING            = 1 << 1,
+    LEARN_AFTER_PROBING_TIMEOUT     = 1 << 2, // keep learning for learner_flight_timeout_ms after the probing ended
 } learner_mode_t;
 
 typedef enum learning_probing_mode_e {

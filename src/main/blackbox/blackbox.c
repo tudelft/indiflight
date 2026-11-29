@@ -2918,6 +2918,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_HORIZONTAL_D, "%d",  posProfile->horz_d);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_HORIZONTAL_SPEED, "%d",  posProfile->horz_max_v);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_HORIZONTAL_ACCEL, "%d",  posProfile->horz_max_a);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_HORIZONTAL_ITERM, "%d",  posProfile->horz_max_iterm);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_TILT, "%d",  posProfile->max_tilt);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_VERTICAL_P, "%d",  posProfile->vert_p);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_VERTICAL_I, "%d",  posProfile->vert_i);
@@ -2998,6 +2999,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_FX, "%d",  learnerConfig()->modeFx);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_ACT, "%d",  learnerConfig()->modeAct);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_HOVER, "%d",  learnerConfig()->modeHover);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_FLIGHT_TIMEOUT_MS, "%d",  learnerConfig()->flightTimeoutMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MIX_CONTROL_AFTER_MS, "%d",  learnerConfig()->mixControlAfterMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_INIT_FROM_PROFILE_FX, "%d",  learnerConfig()->initFromProfileFx);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT, "%d",  learnerConfig()->initFromProfileAct);

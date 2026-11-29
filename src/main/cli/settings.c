@@ -1371,6 +1371,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_POSITION_HORIZONTAL_D,           VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, ( 1 << 8 ) - 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, horz_d) },
     { PARAM_NAME_POSITION_MAX_HORIZONTAL_SPEED,   VAR_UINT16 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 50, ( 1 << 16 ) - 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, horz_max_v) },
     { PARAM_NAME_POSITION_MAX_HORIZONTAL_ACCEL,   VAR_UINT16 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 250, ( 1 << 16 ) - 1  }, PG_POSITION_PROFILE, offsetof(positionProfile_t, horz_max_a) },
+    { PARAM_NAME_POSITION_MAX_HORIZONTAL_ITERM,   VAR_UINT16 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 5000 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, horz_max_iterm) },
     { PARAM_NAME_POSITION_MAX_TILT,               VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 180 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, max_tilt) },
     { PARAM_NAME_POSITION_VERTICAL_P,             VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 10, ( 1 << 8 ) - 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, vert_p) },
     { PARAM_NAME_POSITION_VERTICAL_I,             VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, ( 1 << 8 ) - 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, vert_i) },
@@ -1429,10 +1430,11 @@ const clivalue_t valueTable[] = {
 #ifdef USE_LEARNER
     // bits: 1 in flight, 2 after throw, 4 after catapult (laerner_probing_mode_t)
     { PARAM_NAME_LEARNER_MODE_PROBING,      VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 7 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeProbing) },
-    // bits: 1 during flight (when not probing), 2 during probing (learner_mode_t)
-    { PARAM_NAME_LEARNER_MODE_FX,           VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 3 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeFx) },
-    { PARAM_NAME_LEARNER_MODE_ACT,          VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 3 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeAct) },
-    { PARAM_NAME_LEARNER_MODE_HOVER,        VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 3 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeHover) },
+    // bits: 1 during flight (when not probing), 2 during probing, 4 for learner_flight_timeout_ms after the probing (learner_mode_t)
+    { PARAM_NAME_LEARNER_MODE_FX,           VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 7 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeFx) },
+    { PARAM_NAME_LEARNER_MODE_ACT,          VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 7 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeAct) },
+    { PARAM_NAME_LEARNER_MODE_HOVER,        VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 7 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeHover) },
+    { PARAM_NAME_LEARNER_FLIGHT_TIMEOUT_MS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, UINT16_MAX }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, flightTimeoutMs) },
     { PARAM_NAME_LEARNER_MIX_CONTROL_AFTER_MS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, UINT16_MAX }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, mixControlAfterMs) },
     { PARAM_NAME_LEARNER_INIT_FROM_PROFILE_FX,  VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, initFromProfileFx) },
     { PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, initFromProfileAct) },
