@@ -10,8 +10,8 @@ Cxu (Phi 0,0) and Czu (Phi 2,0) first, the wind speed, phi, d0 and the rest of P
   make -C support/companion/bbstream                       # bbstream_cli
   python support/companion/aero_id/sim_aero_id.py --winds "0,3,0;2,2,0;-3,0,0;0,-1.5,0" --jobs 4
 
-The wind direction search starts at the onboard wind estimator's direction in the stream; the wind
-speed comes from the fit. Needs the simulation's Python requirements.
+aero_id runs with the options of --aero-id-args (default: --wind-mode global), or with the
+simulated wind (--true-wind). Needs the simulation's Python requirements.
 """
 
 import argparse
@@ -139,10 +139,6 @@ def report(r, tol):
     else:
         print(f"  wind: speed {f['wind_speed']:.3f} m/s (true {speed:.3f}, error {f['wind_speed'] - speed:+.3f}), "
               f"direction error {dir_err:.1f} deg ({f['wind_source']})")
-    if f.get("onboard_from_deg") is not None and true_dir is not None:
-        a_ = np.radians(f["onboard_from_deg"])
-        ob = np.degrees(np.arccos(np.clip(np.dot([-np.cos(a_), -np.sin(a_), 0.], true_dir), -1, 1)))
-        print(f"  onboard estimate: from {f['onboard_from_deg']:.1f} deg, direction error {ob:.1f} deg")
     print(f"  phi {f['phi']:.3f} (true {TRUE_PHI:.3f}), d0 {np.round(f['d0'], 3)} (true {TRUE_D0}), "
           f"r_imu {np.round([f['actuation'][k] for k in ('r_imu_x', 'r_imu_y', 'r_imu_z')], 4)} (sim {TRUE_R_IMU})")
     print("  R^2 " + ", ".join(f"{k} {v:.3f}" for k, v in f["r2"].items()))

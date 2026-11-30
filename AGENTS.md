@@ -114,11 +114,11 @@ python support/simulation/windSpinTailsitterSim.py --sil obj/main/indiflight_MOC
 tailsitter model with the structure of `tailsitterGlobalPhi.py` (`tailsitter_id/global_phi.py`):
 actuation + phi-theory aero + elevon freestream in one linear fit from per-phase Gram matrices
 (`aero_id/model.py`). The aero regressors follow `tailsitter_id/aero_fit.py`: change them together.
-The wind has four modes (`aero_id/pipeline.py`, `Estimator`): `onboard` (direction from `--wind-dir`
-or the onboard `wind_dir`, locked at the start of the waypoints; live statistics on the speed x phi
-grid, interpolated, no refinement), `global` (default; direction searched globally, every 30 deg then
-parabola steps, and speed on all fit phases, everything from the sample buffer at the fit), `spin`
-(as global, wind from the spin phase only) and `--wind N E` (fixed). The final fit runs at the falling
+The wind has three modes (`aero_id/pipeline.py`, `Estimator`): `global` (default; direction searched
+globally, every 30 deg then parabola steps, and speed on all fit phases), `spin` (as global, wind from
+the spin phase only) and `--wind N E` (fixed). During the flight the samples only go into a buffer;
+everything is computed from it at the fit (grid, 2-D quadratic vertex, finer grids, exact fit at the
+vertex). The onboard wind estimate is not used. The final fit runs at the falling
 edge of WAYPOINT_MODE in `fc_phase`. The accelerometer is `accSmooth` (onboard PT2 at `acc_lpf_hz`
 before the blackbox decimation, so no aliased vibration); all other channels get the same PT2 in
 `aero_id/filters.py`, then the 10 Hz Butterworth. The README has the step-by-step data flow per mode. d0 comes from the pitch actuation (`-k_m / kd_m` of the My row,

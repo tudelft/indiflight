@@ -107,11 +107,9 @@ def test_joint_synthetic():
     s = synthetic_samples(rng, n, th)
     labels = np.where(np.arange(n) < n // 2, PHASES.index("spin"), PHASES.index("waypoints"))
 
-    def run(mode, onboard_from=None, block=64, **kw):
+    def run(mode, block=64, **kw):
         est = Estimator(cfg, mode=mode, refine=3, log=lambda *a: None, **kw)
         est.fs = 250.
-        if onboard_from is not None:
-            est.observe(np.array([10. * onboard_from]), np.array([6.]))
         for a in range(0, n, block):
             est.add(labels[a:a + block], {k: v[a:a + block] for k, v in s.items()})
         return est
@@ -152,9 +150,8 @@ def test_joint_synthetic():
     true_from = (np.degrees(np.arctan2(WIND_DIR[1], WIND_DIR[0])) + 180.) % 360.
     for name, est, want_err, want_speed in (
             ("spin: wind from the spin phase", run("spin"), 0., WIND_SPEED),
-            ("onboard: onboard estimate 6 deg off, kept as it is", run("onboard", onboard_from=true_from + 6.), 6., None),
-            ("onboard: --wind-dir", run("onboard", wind_dir=tuple(WIND_DIR)), 0., WIND_SPEED),
-            ("fixed: --wind 2.5 along a direction 6 deg off", run("fixed", wind=tuple(2.5 * J.wind_dir_from_deg(true_from + 6.)[:2])),
+            ("fixed: --wind 2.5 along a direction 6 deg off",
+             run("fixed", wind=(2.5 * np.cos(np.radians(true_from + 6.) + np.pi), 2.5 * np.sin(np.radians(true_from + 6.) + np.pi))),
              6., 2.5)):
         rd = est.solve()
         err = np.degrees(np.arccos(np.clip(np.dot(rd.wind_dir, WIND_DIR), -1., 1.)))
@@ -206,15 +203,13 @@ def synthetic_csv(path, seconds=60., fs=250.):
     hover = t > seconds - 8
     vel[hover] *= 0.01
     gyro[hover] *= 0.01
-    wind_state = np.where(t > 15, 6, 1)
     cols = ["loopIteration", "time"] + [f"gyroADCafterRpm[{i}]" for i in range(3)] + \
            [f"accSmooth[{i}]" for i in range(3)] + [f"omegaUnfiltered[{i}]" for i in range(2)] + \
            [f"servo_feedback[{i}]" for i in range(2)] + [f"quat[{i}]" for i in range(4)] + \
            [f"vel[{i}]" for i in range(3)] + [f"motor[{i}]" for i in range(2)] + \
-           ["fc_phase", "tt_active", "wind_dir", "wind_state"]
+           ["fc_phase", "tt_active"]
     raw = np.column_stack([np.arange(n), (t * 1e6).astype(np.int64), np.degrees(gyro), acc / 9.80665 * 2048, omega,
-                           np.degrees(servo) * 100, quat * 8127, vel * 100, np.full((n, 2), 1000), phase, tt,
-                           np.full(n, 2700), wind_state])
+                           np.degrees(servo) * 100, quat * 8127, vel * 100, np.full((n, 2), 1000), phase, tt])
     with open(path, "w") as f:
         f.write(", ".join(cols) + "\n")
         for row in np.rint(raw).astype(np.int64):
@@ -231,17 +226,13 @@ def test_live_path():
         t0 = time.perf_counter()
         with open(csv) as f:
             p = subprocess.run([sys.executable, "-m", "aero_id", "--csv", "-", "--out", out, "--quiet",
-                                "--wind-mode", "onboard"], stdin=f, env=env, capture_output=True, text=True, timeout=600)
+                                "--wind", "0", "3"], stdin=f, env=env, capture_output=True, text=True, timeout=600)
         dt = time.perf_counter() - t0
         recs = [json.loads(line) for line in open(out)] if os.path.exists(out) else []
         kinds = [r["kind"] for r in recs]
         check("live path: runs", p.returncode == 0, p.stderr.strip()[-500:] if p.returncode else "")
         check("live path: one final fit at the end of the waypoints", kinds == ["final"],
               ", ".join(kinds))
-        if recs:
-            r = recs[-1]
-            check("live path, --wind-mode onboard: wind direction from the stream (from 270 deg)",
-                  r["wind_dir"] is not None and np.allclose(r["wind_dir"], [0., 1., 0.], atol=1e-6), str(r["wind_dir"]))
         print(f"     {seconds:.0f} s of synthetic flight in {dt:.1f} s wall time ({dt / seconds:.3f} s per s of flight, "
               "including the Python start)")
 

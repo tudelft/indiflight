@@ -5,7 +5,7 @@ Reads <root>/<scenario>/<wind>/fits_<mode>.jsonl, written by
 and compares the final fit with the simulated craft (sim_aero_id.TRUE_*). The lift direction psi and
 Phi_rot[0,0] are from tailsitterGlobalPhi.py's eigenvector analysis (aeroModelComparison.lift_direction).
 
-  python aeroIdAblation.py ../../obj/aero_id_ablation
+  python aeroIdAblation.py ../../obj/aero_id_ablation [--modes global spin fixed] [--suffix _b]
 """
 
 import argparse
@@ -34,8 +34,8 @@ def angle(a, b):
     return float(np.degrees(np.arccos(np.clip(np.dot(a, b), -1., 1.))))
 
 
-def row(scenario, run_dir, mode):
-    path = os.path.join(run_dir, f"fits_{mode}.jsonl")
+def row(scenario, run_dir, mode, suffix=""):
+    path = os.path.join(run_dir, f"fits_{mode}{suffix}.jsonl")
     if not os.path.exists(path):
         return None
     recs = [json.loads(line) for line in open(path)]
@@ -68,12 +68,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("root")
     p.add_argument("--json", help="Write the rows as JSON")
+    p.add_argument("--modes", nargs="+", default=MODES, help="Modes (fits_MODE.jsonl)")
+    p.add_argument("--suffix", default="", help="Read fits_MODE<SUFFIX>.jsonl")
     args = p.parse_args()
     rows = []
     for sdir in sorted(glob.glob(os.path.join(args.root, "*/"))):
         for wdir in sorted(glob.glob(os.path.join(sdir, "w*/"))):
-            for m in MODES:
-                r = row(os.path.basename(sdir.rstrip("/")), wdir, m)
+            for m in args.modes:
+                r = row(os.path.basename(sdir.rstrip("/")), wdir, m, args.suffix)
                 if r:
                     rows.append(r)
     print(f"truth: phi {TRUE_PHI:.3f}, d0 {TRUE_D0}, lift direction 0 deg, Phi[0,0] {TRUE_PHI_MATRIX[0, 0]:.4f}\n")

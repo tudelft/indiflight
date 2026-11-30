@@ -86,8 +86,6 @@ def needed_columns():
         "motor": ([f"motor[{i}]" for i in range(N_MOTORS)], True),
         "fc_phase": (["fc_phase"], False),
         "tt_active": (["tt_active"], False),
-        "wind_dir": (["wind_dir"], False),      # onboard wind estimator: from, 0.1 deg
-        "wind_state": (["wind_state"], False),
     }
     return cols
 
@@ -113,4 +111,4 @@ def to_si(group, raw, u):
         return raw / 1000.  # mm -> m
     if group == "motor":
         return (raw - u.motor_low) / (u.motor_high - u.motor_low)
-    return raw  # loop, fc_phase, tt_active, wind_dir, wind_state: raw integers
+    return raw  # loop, fc_phase, tt_active: raw integers

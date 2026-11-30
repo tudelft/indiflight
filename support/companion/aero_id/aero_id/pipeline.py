@@ -1,8 +1,7 @@
 """Streaming pipeline: raw rows -> SI -> filter -> phases -> Estimator -> fits.
 
-Rows are processed in blocks and forgotten. The Estimator keeps either live statistics
-(model.Statistics, mode 'onboard') or a buffer of the filtered samples (about 50 kB per second of
-flight, modes 'global', 'spin', 'fixed'), from which every fit is computed.
+Rows are processed in blocks and forgotten. The Estimator keeps a buffer of the filtered samples
+(about 50 kB per second of flight), from which the fit is computed.
 """
 
 import time
@@ -12,55 +11,40 @@ import numpy as np
 
 from . import units as Units
 from .filters import FilterBank
-from .model import Statistics, wind_dir_from_deg
+from .model import Statistics
 from .phases import PHASES, PhaseTracker
 
 # filtered channels
 _CH = dict(O=slice(0, 3), acc=slice(3, 6), w=slice(6, 8), d=slice(8, 10), q=slice(10, 14), v=slice(14, 17))
 _NCH = 17
 _GROUPS = ("gyro", "acc", "omega", "servo", "quat", "vel")
-WIND_VALID = 2 | 4  # wind_state bits: the fit of either spin direction is valid
 
 
-def _unit(v):
-    v = np.asarray(v, dtype=float)
-    n = np.linalg.norm(v)
-    if n == 0:
-        raise ValueError("wind direction must not be zero")
-    return v / n
-
-
-MODES = ("onboard", "global", "spin", "fixed")
+MODES = ("global", "spin", "fixed")
 
 
 class Estimator:
-    """The wind and the fit, in one of four modes (`mode`):
+    """The sample buffer, the wind and the fit, in one of three modes (`mode`):
 
-    onboard  The wind direction from `wind_dir` (N, E, D, where the air moves to), else the onboard
-             estimate in the stream, taken when the waypoints start (the direction the firmware turned
-             the plan to; the latest valid one if the fit comes without waypoints). It is never changed.
-             The statistics are accumulated live along it (samples before it is known are buffered and
-             added once), so the fit is cheap and no samples are kept. Wind speed and phi: grid, parabola, statistics interpolated there;
-             no refinement (that would need the samples again).
-    global   After the data collection: wind direction searched globally (every 30 deg, then parabola
-             steps) and wind speed (grid, refined) on all fit phases, from the sample buffer.
+    global   Wind direction searched globally (every 30 deg, then parabola steps) and wind speed
+             (grid, refined) on all fit phases.
     spin     As global, but the wind (direction and speed) from the spin phase alone (all fit phases if
              there was no spin).
     fixed    The wind is `wind` (N, E): neither direction nor speed is estimated.
 
-    In global, spin and fixed, the fit itself is then made with that wind on all fit phases, phi on an
-    exact grid with `refine` levels, all from the buffer. No statistics are accumulated during the flight.
+    During the flight the labelled, filtered samples only go into the buffer. Everything else happens at
+    the fit, from the buffer: the wind, then phi on all fit phases (grid, `refine` levels of finer grids
+    around the best point, then one exact fit at the vertex).
     """
     KEYS = ("O", "Odot", "acc", "w", "wdot", "d", "dd", "ddd", "q", "v")
 
-    def __init__(self, cfg, mode="global", wind_dir=None, wind=None, refine=2, log=print):
+    def __init__(self, cfg, mode="global", wind=None, refine=2, log=print):
         if mode not in MODES:
             raise ValueError(f"mode {mode!r}, choose from {MODES}")
         if mode == "fixed" and wind is None:
             raise ValueError("mode 'fixed' needs the wind")
         self.cfg = cfg
         self.mode = mode
-        self.wind_dir = None if wind_dir is None else _unit(wind_dir)
         self.wind = None if wind is None else np.array([wind[0], wind[1], 0.], dtype=float)
         self.refine = refine
         self.log = log
@@ -68,26 +52,11 @@ class Estimator:
         self.reset()
 
     def reset(self):
-        self.onboard_dir = None      # latest valid onboard estimate (unit vector, air moves to)
-        self.onboard_deg = None
         self.buffer = []
         self.buffered = 0
         self.count = np.zeros(len(PHASES), dtype=np.int64)
-        self.stats = None            # onboard mode: live statistics along the locked direction
-        self.locked = None           # onboard mode: (direction or None, source)
-        if self.mode == "onboard" and self.wind_dir is not None:
-            self._lock(self.wind_dir, "--wind-dir")
 
-    # --- input -----------------------------------------------------------------------------------
-
-    def observe(self, wind_dir, wind_state):
-        """Track the onboard wind direction estimate (wind_dir: from, 0.1 deg; wind_state bits)."""
-        ok = np.isfinite(wind_state) & np.isfinite(wind_dir) & \
-            ((np.nan_to_num(wind_state).astype(int) & WIND_VALID) != 0)
-        if ok.any():
-            k = np.flatnonzero(ok)[-1]
-            self.onboard_deg = float(wind_dir[k]) / 10.
-            self.onboard_dir = wind_dir_from_deg(self.onboard_deg)
+    # --- buffer ----------------------------------------------------------------------------------
 
     def add(self, labels, s):
         keep = labels >= 0
@@ -95,15 +64,8 @@ class Estimator:
             return
         for p in np.unique(labels[keep]):
             self.count[p] += int(np.sum(labels == p))
-        if self.mode == "onboard" and self.locked is None and np.any(labels == PHASES.index("waypoints")):
-            self._lock_onboard()
-        if self.stats is not None:
-            self.stats.add(labels, s)
-            return
         self.buffer.append((labels[keep].astype(np.int8), {k: s[k][keep].astype(np.float32) for k in self.KEYS}))
         self.buffered += int(keep.sum())
-
-    # --- buffer ----------------------------------------------------------------------------------
 
     def _buffer_chunks(self, ch=1024):
         """The buffer in chunks of ch samples (bounds the temporary grid arrays, G x ch x 15 doubles)."""
@@ -127,26 +89,7 @@ class Estimator:
             st.add(lab, sig)
         return st
 
-    # --- onboard mode: lock the direction, then accumulate live -----------------------------------
-
-    def _lock_onboard(self):
-        if self.onboard_dir is not None:
-            self._lock(self.onboard_dir, f"onboard estimate, from {self.onboard_deg:.1f} deg")
-        else:
-            self.log("WARNING: no valid onboard wind estimate: airspeed = ground speed")
-            self._lock(None, "no onboard wind estimate: airspeed = ground speed")
-
-    def _lock(self, wdir, src):
-        cfg = self.cfg if wdir is not None else replace(self.cfg, wind_speeds=np.array([0.]))
-        t0 = time.perf_counter()
-        self.stats = self._from_buffer(cfg, wdir)
-        self.locked = (wdir, src)
-        if self.buffered:
-            self.log(f"wind direction locked ({src}); statistics of {self.buffered} buffered samples "
-                     f"in {time.perf_counter() - t0:.1f} s, live from now on")
-        self.buffer, self.buffered = [], 0
-
-    # --- wind search (global, spin) ----------------------------------------------------------------
+    # --- wind direction search ---------------------------------------------------------------------
 
     def _dir_cost(self, psi, phases, weights):
         """Least weighted residual over a coarse speed grid (1 m/s, phi fixed) for the direction psi."""
@@ -195,55 +138,49 @@ class Estimator:
                  f"about {v:.1f} m/s, {n} evaluations in {time.perf_counter() - t0:.1f} s")
         return np.array([np.cos(psi), np.sin(psi), 0.])
 
+    # --- grid fit (wind speed x phi) -------------------------------------------------------------------
+
     def _grid_fit(self, wdir, phases, wind_speeds=None, src=None):
-        """Exact fit from the buffer: grid (wind speeds x phi), parabola, then `refine` levels of exact
-        3 x 3 grids around it with 4 times finer steps."""
+        """From the buffer: the cost on the grid (wind speeds x phi), its minimum from a quadratic through
+        the best point's 3 x 3 neighbourhood, then `refine` levels of 3 x 3 grids around that minimum with
+        4 times finer steps, and finally the fit exactly at the last minimum. Grid axes with one value stay
+        fixed."""
         cfg = replace(self.cfg, phases=set(phases))
-        if wind_speeds is not None:
-            cfg = replace(cfg, wind_speeds=np.atleast_1d(np.asarray(wind_speeds, float)))
-        res = self._from_buffer(cfg, wdir, phases).solve(wind_source=src)
-        if res is None:
-            return None
-        coarse = res
-        hv, hp = _step(cfg.wind_speeds), _step(cfg.phi_grid)
-        for _ in range(self.refine):
+        speeds = np.atleast_1d(np.asarray(cfg.wind_speeds if wind_speeds is None else wind_speeds, float))
+        phis = np.asarray(cfg.phi_grid, float)
+        hv, hp = _step(speeds), _step(phis)
+        weights, coarse = None, None
+        for level in range(self.refine + 1):
+            r = self._from_buffer(replace(cfg, wind_speeds=speeds, phi_grid=phis), wdir, phases).solve(
+                wind_source=src, weights=weights)
+            if r is None:
+                return None
+            if coarse is None:
+                coarse, weights = r, r.weights
+            (V, P), Hinv = _vertex(speeds, phis, r.cost_grid)
             hv, hp = hv / 4., hp / 4.
-            sp = np.unique(np.clip(res.wind_speed + hv * np.array([-1., 0., 1.]), 0., None)) if hv else cfg.wind_speeds
-            ph = np.unique(np.clip(res.phi + hp * np.array([-1., 0., 1.]), 0., None)) if hp else cfg.phi_grid
-            res = self._from_buffer(replace(cfg, wind_speeds=sp, phi_grid=ph), wdir, phases).solve(
-                wind_source=src, weights=coarse.weights)
+            if level < self.refine:
+                speeds = np.unique(np.clip(V + hv * np.array([-1., 0., 1.]), 0., None)) if hv else speeds
+                phis = np.unique(np.clip(P + hp * np.array([-1., 0., 1.]), 0., None)) if hp else phis
+        res = self._from_buffer(replace(cfg, wind_speeds=np.array([V]), phi_grid=np.array([P])), wdir, phases).solve(
+            wind_source=src, weights=weights)
+        # std of Vw and phi from the curvature of the cost (cost_grid is per sample) at the last level
+        sd = np.sqrt(np.clip(2. * res.s2 * np.diag(Hinv) / res.n, 0., None))
+        res.wind_speed_std, res.phi_std = float(sd[0]), float(sd[1])
         res.cost_grid, res.grid_Vw, res.grid_phi = coarse.cost_grid, coarse.grid_Vw, coarse.grid_phi
-        if hv == 0:  # wind speed given: no uncertainty from the fit
-            res.wind_speed_std = float("nan")
         return res
 
     # --- solve -----------------------------------------------------------------------------------
 
-    def _fit_phases(self):
-        return [p for p in PHASES if p in self.cfg.phases and self.count[PHASES.index(p)]]
-
     def solve(self):
         """Fit with what has come in so far."""
-        if self.mode == "onboard":
-            if self.locked is None:
-                if not self.buffered:
-                    return None
-                self._lock_onboard()
-            wdir, src = self.locked
-            res = self.stats.solve(wind_source=src)
-            if res is not None and wdir is None:
-                res.wind_speed = res.wind_speed_std = float("nan")
-            return self._annotate(res)
-
-        phases = self._fit_phases()
+        phases = [p for p in PHASES if p in self.cfg.phases and self.count[PHASES.index(p)]]
         if not phases:
             return None
         if self.mode == "fixed":
             V = float(np.linalg.norm(self.wind))
-            wdir = self.wind / V if V > 0 else None
             src = f"fixed by --wind ({self.wind[0]:g}, {self.wind[1]:g})"
-            res = self._grid_fit(wdir, phases, wind_speeds=[V] if V > 0 else [0.], src=src)
-            return self._annotate(res)
+            return self._grid_fit(self.wind / V if V > 0 else None, phases, wind_speeds=[V], src=src)
 
         wphases = phases
         if self.mode == "spin":
@@ -253,20 +190,15 @@ class Estimator:
                 self.log("WARNING: no spin phase: wind from all fit phases")
         wdir = self._search_direction(wphases)
         if wdir is None:
-            src = "too little wind to tell a direction: airspeed = ground speed"
-            return self._annotate(self._grid_fit(None, phases, wind_speeds=[0.], src=src))
+            return self._grid_fit(None, phases, wind_speeds=[0.],
+                                  src="too little wind to tell a direction: airspeed = ground speed")
         from_deg = (np.degrees(np.arctan2(wdir[1], wdir[0])) + 180.) % 360.
         src = f"{self.mode} search on {'+'.join(wphases)}, from {from_deg:.1f} deg"
         if wphases == phases:  # wind and fit on the same samples: one grid fit
-            return self._annotate(self._grid_fit(wdir, phases, src=src))
+            return self._grid_fit(wdir, phases, src=src)
         rw = self._grid_fit(wdir, wphases, src=src)
         res = self._grid_fit(wdir, phases, wind_speeds=[rw.wind_speed], src=src + f", {rw.wind_speed:.2f} m/s")
         res.wind_speed_std = rw.wind_speed_std
-        return self._annotate(res)
-
-    def _annotate(self, res):
-        if res is not None:
-            res.onboard_from_deg = self.onboard_deg
         return res
 
 
@@ -280,6 +212,30 @@ def _parabola(x, c, i):
         return (float(x[i]), float(c[i])), None
     v = float(np.clip(-a1 / (2 * a2), x[0], x[-1]))
     return (v, float(a2 * v * v + a1 * v + a0)), 2. * a2
+
+
+def _vertex(x, y, C):
+    """Minimum of the cost C (len(x), len(y)) near its best node: a quadratic in both axes through the
+    node's 3 x 3 neighbourhood (wind speed and phi are correlated, so parabolas per axis miss the valley
+    floor), or a parabola along an axis with 3 or more values. Stays within the neighbourhood.
+    Returns ((x, y), inverse Hessian (2, 2), NaN where unknown)."""
+    i, j = np.unravel_index(int(np.argmin(C)), C.shape)
+    (xv, _), cx = _parabola(x, C[:, j], i)
+    (yv, _), cy = _parabola(y, C[i, :], j)
+    Hinv = np.diag([1. / cx if cx else np.nan, 1. / cy if cy else np.nan])
+    if len(x) < 3 or len(y) < 3:
+        return (xv, yv), Hinv
+    a, b = min(max(i, 1), len(x) - 2), min(max(j, 1), len(y) - 2)
+    X, Y = np.meshgrid(x[a - 1:a + 2], y[b - 1:b + 2], indexing="ij")
+    X, Y, c = X.ravel(), Y.ravel(), C[a - 1:a + 2, b - 1:b + 2].ravel()
+    x0, y0 = x[a], y[b]  # centred, for the conditioning
+    A = np.column_stack([np.ones(9), X - x0, Y - y0, (X - x0) ** 2, (X - x0) * (Y - y0), (Y - y0) ** 2])
+    _, gx, gy, hxx, hxy, hyy = np.linalg.lstsq(A, c, rcond=None)[0]
+    H = np.array([[2. * hxx, hxy], [hxy, 2. * hyy]])
+    if np.any(np.linalg.eigvalsh(H) <= 0):
+        return (xv, yv), Hinv
+    v = np.array([x0, y0]) - np.linalg.solve(H, [gx, gy])
+    return (float(np.clip(v[0], x[a - 1], x[a + 1])), float(np.clip(v[1], y[b - 1], y[b + 1]))), np.linalg.inv(H)
 
 
 def _step(grid):
@@ -381,7 +337,6 @@ class Pipeline:
         s = dict(O=y[:, _CH['O']], Odot=yd[:, _CH['O']], acc=y[:, _CH['acc']], w=y[:, _CH['w']],
                  wdot=yd[:, _CH['w']], d=y[:, _CH['d']], dd=yd[:, _CH['d']], ddd=ydd[:, _CH['d']],
                  q=y[:, _CH['q']], v=y[:, _CH['v']])
-        self.est.observe(block[:, self.slices['wind_dir']][:, 0], block[:, self.slices['wind_state']][:, 0])
         fc_phase = np.nan_to_num(block[:, self.slices['fc_phase']][:, 0])
         tt = np.nan_to_num(block[:, self.slices['tt_active']][:, 0])
         motor = self._col(block, "motor").max(axis=1)

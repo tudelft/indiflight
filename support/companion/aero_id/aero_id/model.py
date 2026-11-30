@@ -11,9 +11,9 @@ except phi (in eta), the elevon zero angles d0 and the wind. Here:
   offset r, and the rigid body with known mass and inertia (target I Odot + O x I O). Aero: the 14
   Phi coefficients of GlobalPhi (incl. the couplings Cyu, Czv) and Ce_m, Ce_n of tailsitter_id.aero_fit.
 - **Wind speed Vw and phi**: the statistics are kept for every point of a grid (Vw x phi). The
-  airspeed is v - Vw n, with the wind direction n given (see pipeline.Estimator). A solve fits every
-  grid point, takes the one with the least weighted residual, refines it with a parabola per axis
-  and interpolates the statistics there (Lagrange, 3 points per axis).
+  airspeed is v - Vw n, with the wind direction n given (see pipeline.Estimator). A scan solves every
+  grid point and gives the cost grid; a solve fits the best grid point exactly. Between the grid
+  points the Estimator refines with parabolas and new statistics from its sample buffer.
 - **d0** enters only the elevon freestream terms. Their regressor is split into a part with d and
   a part eta w that is multiplied by d0, so d0 is chosen at solve time: given, or 'auto' from the
   pitch actuation (d0_m = -k_m / kd_m, which assumes no pitch moment from thrust alone, as
@@ -135,12 +135,6 @@ def parse_grid(text):
         n = int(np.floor((b - a) / st + 1e-9)) + 1
         return a + st * np.arange(n)
     return np.array(sorted(float(x) for x in text.split(",") if x.strip()))
-
-
-def wind_dir_from_deg(from_deg):
-    """Onboard estimator angle (where the wind comes FROM, NED, deg) -> unit vector the air moves TO."""
-    a = np.radians(from_deg)
-    return np.array([-np.cos(a), -np.sin(a), 0.])
 
 
 @dataclass
@@ -374,8 +368,8 @@ class Statistics:
         return cost, weights, N
 
     def solve(self, phases=None, wind_dir=None, wind_source=None, weights=None):
-        """Fit at the best grid point (refined: parabola per axis, statistics interpolated there).
-        Returns a FitResult, or None with too few samples."""
+        """Fit at the grid point with the least weighted residual (exact; the cost of all grid points is
+        in cost_grid). Returns a FitResult, or None with too few samples."""
         cfg = self.cfg
         phases = cfg.phases if phases is None else phases
         C, wts, N = self.scan(phases, weights)
@@ -383,18 +377,11 @@ class Statistics:
             return None
         Gff, Gaf, Gaa, ps = self._sum_phases(phases)
         layout, n_par, act_names = self._layout()
-        nv, nphi = len(self.Vw), len(self.phis)
         iv, ip = np.unravel_index(int(np.argmin(C)), C.shape)
-        Vw_hat, curv_v = _refine(self.Vw, C[:, ip], iv)
-        phi_hat, curv_p = _refine(self.phis, C[iv, :], ip)
-        # statistics at (Vw_hat, phi_hat): Lagrange interpolation over 3 nodes per axis
-        wgrid = np.zeros((nv, nphi))
-        for (jv, cv) in _lagrange(self.Vw, iv, Vw_hat):
-            for (jp, cp) in _lagrange(self.phis, ip, phi_hat):
-                wgrid[jv, jp] += cv * cp
-        wflat = wgrid.ravel()
-        Gaf_i = [np.tensordot(wflat, g, axes=(0, 0))[None] for g in Gaf]
-        Gaa_i = [np.tensordot(wflat, g, axes=(0, 0))[None] for g in Gaa]
+        Vw_hat, phi_hat = self.Vw[iv], self.phis[ip]
+        g = iv * len(self.phis) + ip
+        Gaf_i = [G[g:g + 1] for G in Gaf]
+        Gaa_i = [G[g:g + 1] for G in Gaa]
         # d0: given, or from the pitch actuation (iterated)
         d0 = np.zeros(2) if isinstance(cfg.d0, str) else np.asarray(cfg.d0, dtype=float)
         d0_src = "config"
@@ -416,8 +403,6 @@ class Statistics:
         th_std = np.sqrt(np.clip(np.diag(Hinv) * s2, 0., None))
         var = np.array([G[0, -2, -2] / N - (G[0, -2, -1] / N) ** 2 for G in grams])
         r2 = np.where(var > 0, 1. - (sse / N - (mean / N) ** 2) / np.where(var > 0, var, 1.), np.nan)
-        Vw_std = np.sqrt(2. * s2 / curv_v) if curv_v and curv_v > 0 else np.nan
-        phi_std = np.sqrt(2. * s2 / curv_p) if curv_p and curv_p > 0 else np.nan
         n_act = len(act_names)
         thA = th[n_act:]
         wdir = self.wind_dir if wind_dir is None else wind_dir
@@ -426,45 +411,11 @@ class Statistics:
             act_names=act_names, theta_act=th[:n_act], theta_act_std=th_std[:n_act],
             theta_aero=thA, theta_aero_std=th_std[n_act:], Phi=phi_matrix(np.nan_to_num(thA)),
             wind_dir=None if wdir is None else [float(v) for v in wdir], wind_source=wind_source,
-            wind_speed=float(Vw_hat), wind_speed_std=float(Vw_std),
+            wind_speed=float(Vw_hat), wind_speed_std=float("nan"),
             wind=None if wdir is None else [float(Vw_hat * v) for v in wdir],
-            phi=float(phi_hat), phi_std=float(phi_std), d0=[float(v) for v in d0], d0_source=d0_src,
+            phi=float(phi_hat), phi_std=float("nan"), s2=s2, d0=[float(v) for v in d0], d0_source=d0_src,
             r2=r2, weights=wts, cost=ee / N, cost_grid=(C / N), grid_Vw=self.Vw, grid_phi=self.phis,
             mass=cfg.mass, inertia=tuple(cfg.inertia))
-
-
-def _refine(x, c, i):
-    """Parabola through the minimum node and its neighbours: (vertex, second derivative)."""
-    n = len(x)
-    if n < 3:
-        return float(x[i]), None
-    j = min(max(i, 1), n - 2)
-    xs, cs = x[j - 1:j + 2], c[j - 1:j + 2]
-    a2, a1, _ = np.polyfit(xs, cs, 2)
-    if a2 <= 0:
-        return float(x[i]), None
-    v = -a1 / (2 * a2)
-    return float(np.clip(v, x[0], x[-1])), 2. * a2
-
-
-def _lagrange(x, i, v):
-    """[(node index, weight)] of the quadratic (or lower) Lagrange interpolation at v."""
-    n = len(x)
-    if n == 1:
-        return [(0, 1.)]
-    if n == 2:
-        t = (v - x[0]) / (x[1] - x[0])
-        return [(0, 1. - t), (1, t)]
-    j = min(max(i, 1), n - 2)
-    nodes = [j - 1, j, j + 1]
-    out = []
-    for a in nodes:
-        w = 1.
-        for b in nodes:
-            if b != a:
-                w *= (v - x[b]) / (x[a] - x[b])
-        out.append((a, w))
-    return out
 
 
 def _d0_from_pitch(th, names):
@@ -509,7 +460,7 @@ class FitResult:
     grid_phi: np.ndarray
     mass: float
     inertia: tuple
-    onboard_from_deg: float = None  # latest valid onboard wind estimate (from, deg), for comparison
+    s2: float = float("nan")  # weighted residual variance per degree of freedom (for the Vw, phi std)
 
     def to_dict(self):
         f = lambda a: [None if not np.isfinite(v) else float(v) for v in np.ravel(a)]
@@ -524,7 +475,7 @@ class FitResult:
             wind_speed_std=g(self.wind_speed_std), wind=self.wind, d0=self.d0, d0_source=self.d0_source,
             r2=dict(zip(ROWS, f(self.r2))), cost=g(self.cost),
             cost_grid=dict(Vw=f(self.grid_Vw), phi=f(self.grid_phi), cost=[f(r) for r in self.cost_grid]),
-            mass=self.mass, inertia=list(self.inertia), onboard_from_deg=self.onboard_from_deg)
+            mass=self.mass, inertia=list(self.inertia))
 
     def summary(self):
         a = dict(zip(AERO_NAMES, self.theta_aero))

@@ -1,7 +1,6 @@
 """Fit the tailsitter model (actuation + aero + elevon freestream) from the live blackbox stream.
 
 The model has the structure of tailsitterGlobalPhi.py. The wind (--wind-mode):
-  onboard  direction from --wind-dir or the onboard estimator, fixed; live statistics, cheap fits
   global   direction and speed searched on the whole flight, after the data collection (default)
   spin     as global, but the wind from the spin phase only
   --wind N E fixes the wind (no estimation).
@@ -54,12 +53,9 @@ def main(argv=None):
                         "needs pos[2] in the stream). 0: off")
 
     g = p.add_argument_group("wind")
-    g.add_argument("--wind-mode", choices=MODES[:3], default="global",
-                   help="onboard: direction from --wind-dir or the onboard estimator, never changed, live statistics; "
-                        "global: direction and speed searched on the whole flight at the fit; spin: as global, "
+    g.add_argument("--wind-mode", choices=MODES[:2], default="global",
+                   help="global: wind direction and speed searched on the whole flight at the fit; spin: as global, "
                         "the wind from the spin phase only")
-    g.add_argument("--wind-dir", nargs=3, type=float, default=None, metavar=("N", "E", "D"),
-                   help="--wind-mode onboard: this direction (the air moves to) instead of the onboard estimator")
     g.add_argument("--wind", nargs=2, type=float, default=None, metavar=("N", "E"),
                    help="Fix the wind (m/s, the air moves to): no wind estimation (testing; 0 0 indoors)")
     g.add_argument("--wind-speeds", default="0:8:0.5", help="Wind speed grid (m/s): a:b:step or v1,v2,...")
@@ -67,7 +63,7 @@ def main(argv=None):
     g = p.add_argument_group("model")
     g.add_argument("--phi-grid", default="0:0.8:0.2", help="phi grid: a:b:step or v1,v2,... (one value: phi fixed)")
     g.add_argument("--refine", type=int, default=2, help="Levels of exact local grids (from the buffer) around the "
-                   "grid estimate, each with a 4 times finer step; 0: interpolate the grid only. Not in --wind-mode onboard")
+                   "grid estimate, each with a 4 times finer step; 0: parabola on the grid only")
     g.add_argument("--d0", nargs="+", default=["auto"], metavar="D0",
                    help="Elevon zero angles (rad), two values, or 'auto' (from the pitch actuation)")
     g.add_argument("--mass", type=float, default=0.564)
@@ -88,8 +84,6 @@ def main(argv=None):
         d0 = "auto" if args.d0 == ["auto"] else tuple(float(v) for v in args.d0)
         if d0 != "auto" and len(d0) != 2:
             raise ValueError("--d0 takes two values or 'auto'")
-        if args.wind_dir is not None and (args.wind_mode != "onboard" or args.wind is not None):
-            raise ValueError("--wind-dir is for --wind-mode onboard (and not with --wind)")
         mode = "fixed" if args.wind is not None else args.wind_mode
         cfg = FitConfig(phases=parse_phase_list(args.phases), wind_speeds=parse_grid(args.wind_speeds),
                         phi_grid=parse_grid(args.phi_grid), d0=d0, imu_offset=not args.no_imu_offset,
@@ -119,7 +113,7 @@ def main(argv=None):
     tracker = PhaseTracker(min_height=args.min_height)
 
     def make(units):
-        est = Estimator(cfg, mode=mode, wind_dir=args.wind_dir, wind=args.wind, refine=args.refine, log=logger)
+        est = Estimator(cfg, mode=mode, wind=args.wind, refine=args.refine, log=logger)
         return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup,
                         tracker=tracker, on_result=on_result, log=logger)
 

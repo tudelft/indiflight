@@ -3,7 +3,9 @@
 2026-11-30. Repo at `e795e3aff` (branch `dev/log-streaming`), with the uncommitted profile change
 `learner_mode_fx = 6` in `configs/profiles/DarkO_ThrowToHover.txt` and the changes listed under
 "Code changes". The aero_id results are from its default `--wind-mode global` (wind direction and
-speed searched globally after the flight) with the accelerometer `accSmooth` (2026-12-01). Earlier
+speed searched globally after the flight) with the accelerometer `accSmooth`, on branch
+`aero-id-global-only` (2026-12-01: the cost minimum over wind speed and phi from a 2-D quadratic,
+then one exact fit there; `fits_global_b.jsonl`). Earlier
 runs are kept: `comparison.txt` (direction search starting at the onboard estimate) and
 `comparison_global_accadc.txt` (`accADCafterRpm`); on these SIL logs they differ by at most 0.3 %
 on the lift terms.
@@ -19,8 +21,8 @@ most-efficient lift direction at **ψ = 0°** and **Phi[0,0] = 0.3106**.
 | tailsitterGlobalPhi | no wind | **−2.51°** | 0.3090 | −0.52 % |
 | tailsitterFFAero, global-phi actuation, wind fixed to 0 | no wind | 0.00° | 0.3059 | −1.51 % |
 | aero_id, default options (`--wind-mode global`) | no wind | +0.00° | 0.3064 | −1.35 % |
-| aero_id, default options | 3.0 from W (`0 3 0`) | −0.02° | 0.3092 | −0.46 % |
-| aero_id, default options | 2.83 from NE (`-2 -2 0`) | −0.05° | 0.3078 | −0.89 % |
+| aero_id, default options | 3.0 from W (`0 3 0`) | −0.02° | 0.3081 | −0.79 % |
+| aero_id, default options | 2.83 from NE (`-2 -2 0`) | −0.05° | 0.3080 | −0.83 % |
 | tailsitterGlobalPhi, its hardcoded real log `LOG00048_autoId.BFL` (20–90 s) | real flight, indoors | **−2.49°** | 0.1615 | no truth |
 | aero_id, `LOG00048_autoId.BFL` (20–90 s, `--wind 0 0`) | real flight, indoors | **−0.58°** | 0.1855 | no truth |
 
@@ -102,14 +104,14 @@ python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --
 
 # 3b. With the four wind modes (later on 2026-11-30): the default --wind-mode global on the same logs
 python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --jobs 3 \
-    --aero-id-args="--wind-mode global" --tag global --out obj/aero_model_comparison > obj/aero_model_comparison/sim_global.txt
+    --aero-id-args="--wind-mode global" --tag global_b --out obj/aero_model_comparison > obj/aero_model_comparison/sim_global_b.txt
 
 # 4. GlobalPhi + FFAero on the no-wind log, the aero_id fits, the lift direction for all of them
 cd support/LogAnalysis
 R=../../obj/aero_model_comparison
 python aeroModelComparison.py --nowind-dir $R/w0_0_0 --aero-id-dirs $R/w0_0_0 $R/w0_3_0 $R/wm2_m2_0 \
-    --fits fits_global.jsonl --json $R/comparison_global.json > $R/comparison_global.txt
-# (3b and 4 were repeated on 2026-12-01 after aero_id moved to accSmooth; the tables show that run)
+    --fits fits_global_b.jsonl --json $R/comparison_global_b.json > $R/comparison_global_b.txt
+# (3b and 4 were repeated on 2026-12-01 on branch aero-id-global-only; the tables show that run)
 
 # 5. Cross-check: the tailsitterFFAero CLI on the same span gives the identical fit to step 4
 L=$R/w0_0_0/logs-mockup/LOG00001.BFL
@@ -140,7 +142,7 @@ MPLBACKEND=Agg python tailsitterFFAero.py --file $L --logId 1 --resetTime --crop
   `--phi-grid 0:0.8:0.2`; `--refine 2`; `--d0 auto`; `--filter-hz 10` (after the firmware PT2 at
   `acc_lpf_hz` on all channels but `accSmooth`); `--wind-mode global`
   (direction searched every 30°, then refined, and the wind speed, on all fit phases). The last
-  `final` record of `fits_global.jsonl` is used.
+  `final` record of `fits_global_b.jsonl` is used.
 
 ### GlobalPhi on its hardcoded real log
 
@@ -178,12 +180,12 @@ GlobalPhi does.
 ```sh
 cd support/companion/aero_id
 L=/home/tmblaha/Downloads/LOG00048_autoId.BFL; R=../../../obj/aero_model_comparison
-python -m aero_id --log $L --wind 0 0 --crop 20 90 --out $R/log48_v3_crop.jsonl
-python -m aero_id --log $L --wind 0 0 --out $R/log48_v3_full.jsonl
-python -m aero_id --log $L --wind 0 0 --crop 20 90 --phi-grid 0:3:0.2 --out $R/log48_v3_crop_phi3.jsonl
+python -m aero_id --log $L --wind 0 0 --crop 20 90 --out $R/log48_v4_crop.jsonl
+python -m aero_id --log $L --wind 0 0 --out $R/log48_v4_full.jsonl
+python -m aero_id --log $L --wind 0 0 --crop 20 90 --phi-grid 0:3:0.2 --out $R/log48_v4_crop_phi3.jsonl
 cd ../../LogAnalysis
-python aeroModelComparison.py --real-log $L --real-crop 20 90 --real-aero-id "aero_id 20-90 s=$R/log48_v3_crop.jsonl" \
-    "aero_id whole log=$R/log48_v3_full.jsonl" "aero_id 20-90 s, --phi-grid 0:3:0.2=$R/log48_v3_crop_phi3.jsonl"
+python aeroModelComparison.py --real-log $L --real-crop 20 90 --real-aero-id "aero_id 20-90 s=$R/log48_v4_crop.jsonl" \
+    "aero_id whole log=$R/log48_v4_full.jsonl" "aero_id 20-90 s, --phi-grid 0:3:0.2=$R/log48_v4_crop_phi3.jsonl"
 ```
 
 | | GlobalPhi script (20-90 s) | aero_id 20-90 s | aero_id whole log | aero_id 20-90 s, --phi-grid 0:3:0.2 |
@@ -293,34 +295,34 @@ truth. Cyu and Czv are 0 in the truth.
 
 | | truth | GlobalPhi (0 wind) | FFAero/global-phi (0 wind) | aero_id, wind 0,0 m/s | aero_id, wind 0,3 m/s | aero_id, wind -2,-2 m/s |
 |---|---|---|---|---|---|---|
-| wind used (N, E) | – | +0.00, +0.00 | +0.00, +0.00 | 0 (ground speed) | -0.01, +2.99 | -2.00, -2.00 |
-| phi | 0.330 | 0.171 | 0.293 | 0.329 | 0.299 | 0.313 |
-| d0 | -0.362, -0.154 | -0.361, -0.155 | -0.361, -0.155 | -0.357, -0.159 | -0.359, -0.157 | -0.366, -0.149 |
-| Cxu Phi[0,0] | +3.1060e-01 | +3.0845e-01 (-0.7 %) | +3.0590e-01 (-1.5 %) | +3.0641e-01 (-1.3 %) | +3.0918e-01 (-0.5 %) | +3.0783e-01 (-0.9 %) |
-| Cyu Phi[1,0] | +0.0000e+00 | -1.2127e-02 | +1.9024e-05 | +3.5285e-06 | -1.0909e-04 | -2.2556e-04 |
-| Cyv Phi[1,1] | +3.6030e-02 | +3.2754e-02 (-9.1 %) | +3.4223e-02 (-5.0 %) | +3.6335e-02 (+0.8 %) | +3.7144e-02 (+3.1 %) | +3.6889e-02 (+2.4 %) |
-| Czu Phi[2,0] | +4.1480e-02 | +4.3685e-02 (+5.3 %) | +4.0773e-02 (-1.7 %) | +4.0668e-02 (-2.0 %) | +4.0885e-02 (-1.4 %) | +4.0683e-02 (-1.9 %) |
-| Czv Phi[2,1] | +0.0000e+00 | -5.3113e-04 | +1.0720e-03 | -5.1132e-05 | -1.5061e-05 | +4.0676e-06 |
-| Czw Phi[2,2] | +4.4650e-02 | +4.7055e-02 (+5.4 %) | +4.4406e-02 (-0.5 %) | +4.4209e-02 (-1.0 %) | +4.5027e-02 (+0.8 %) | +4.4782e-02 (+0.3 %) |
-| Clv Phi[3,1] | +1.3550e-03 | +1.2085e-03 (-10.8 %) | +1.4164e-03 (+4.5 %) | +1.3014e-03 (-4.0 %) | +1.3384e-03 (-1.2 %) | +1.3504e-03 (-0.3 %) |
-| Clp Phi[3,3] | +8.2900e-04 | +7.1635e-04 (-13.6 %) | +7.9878e-04 (-3.6 %) | +7.8297e-04 (-5.6 %) | +8.1676e-04 (-1.5 %) | +7.9296e-04 (-4.3 %) |
-| Cmu Phi[4,0] | -1.6130e-04 | -2.1345e-04 (+32.3 %) | -1.8296e-04 (+13.4 %) | -1.5808e-04 (-2.0 %) | -1.6176e-04 (+0.3 %) | -1.6023e-04 (-0.7 %) |
-| Cmw Phi[4,2] | +1.9510e-04 | +2.0424e-04 (+4.7 %) | +2.0651e-04 (+5.9 %) | +1.9313e-04 (-1.0 %) | +1.9837e-04 (+1.7 %) | +1.9765e-04 (+1.3 %) |
-| Cmq Phi[4,4] | +4.0930e-04 | +5.6347e-04 (+37.7 %) | +4.4966e-04 (+9.9 %) | +3.8214e-04 (-6.6 %) | +3.9612e-04 (-3.2 %) | +3.9845e-04 (-2.7 %) |
-| Cnv Phi[5,1] | -3.5380e-03 | -3.5025e-03 (-1.0 %) | -3.3043e-03 (-6.6 %) | -3.4750e-03 (-1.8 %) | -3.5404e-03 (+0.1 %) | -3.5390e-03 (+0.0 %) |
-| Cnp Phi[5,3] | +7.4940e-04 | +1.4492e-03 (+93.4 %) | +1.1604e-03 (+54.8 %) | +7.7733e-04 (+3.7 %) | +8.1164e-04 (+8.3 %) | +7.8446e-04 (+4.7 %) |
-| Cnr Phi[5,5] | +2.7900e-03 | +3.4269e-03 (+22.8 %) | +2.5603e-03 (-8.2 %) | +2.5680e-03 (-8.0 %) | +2.6633e-03 (-4.5 %) | +2.6437e-03 (-5.2 %) |
+| wind used (N, E) | – | +0.00, +0.00 | +0.00, +0.00 | 0 (ground speed) | -0.01, +3.00 | -2.00, -2.00 |
+| phi | 0.330 | 0.171 | 0.293 | 0.329 | 0.312 | 0.309 |
+| d0 | -0.362, -0.154 | -0.361, -0.155 | -0.361, -0.155 | -0.357, -0.159 | -0.359, -0.157 | -0.366, -0.150 |
+| Cxu Phi[0,0] | +3.1060e-01 | +3.0845e-01 (-0.7 %) | +3.0590e-01 (-1.5 %) | +3.0641e-01 (-1.3 %) | +3.0814e-01 (-0.8 %) | +3.0802e-01 (-0.8 %) |
+| Cyu Phi[1,0] | +0.0000e+00 | -1.2127e-02 | +1.9024e-05 | +3.5282e-06 | -9.8912e-05 | -2.2751e-04 |
+| Cyv Phi[1,1] | +3.6030e-02 | +3.2754e-02 (-9.1 %) | +3.4223e-02 (-5.0 %) | +3.6335e-02 (+0.8 %) | +3.7010e-02 (+2.7 %) | +3.6912e-02 (+2.4 %) |
+| Czu Phi[2,0] | +4.1480e-02 | +4.3685e-02 (+5.3 %) | +4.0773e-02 (-1.7 %) | +4.0668e-02 (-2.0 %) | +4.0755e-02 (-1.7 %) | +4.0706e-02 (-1.9 %) |
+| Czv Phi[2,1] | +0.0000e+00 | -5.3113e-04 | +1.0720e-03 | -5.1133e-05 | +5.7808e-06 | +6.9796e-07 |
+| Czw Phi[2,2] | +4.4650e-02 | +4.7055e-02 (+5.4 %) | +4.4406e-02 (-0.5 %) | +4.4209e-02 (-1.0 %) | +4.4941e-02 (+0.7 %) | +4.4795e-02 (+0.3 %) |
+| Clv Phi[3,1] | +1.3550e-03 | +1.2085e-03 (-10.8 %) | +1.4164e-03 (+4.5 %) | +1.3014e-03 (-4.0 %) | +1.3358e-03 (-1.4 %) | +1.3510e-03 (-0.3 %) |
+| Clp Phi[3,3] | +8.2900e-04 | +7.1635e-04 (-13.6 %) | +7.9878e-04 (-3.6 %) | +7.8297e-04 (-5.6 %) | +8.1408e-04 (-1.8 %) | +7.9318e-04 (-4.3 %) |
+| Cmu Phi[4,0] | -1.6130e-04 | -2.1345e-04 (+32.3 %) | -1.8296e-04 (+13.4 %) | -1.5808e-04 (-2.0 %) | -1.6103e-04 (-0.2 %) | -1.6035e-04 (-0.6 %) |
+| Cmw Phi[4,2] | +1.9510e-04 | +2.0424e-04 (+4.7 %) | +2.0651e-04 (+5.9 %) | +1.9313e-04 (-1.0 %) | +1.9804e-04 (+1.5 %) | +1.9770e-04 (+1.3 %) |
+| Cmq Phi[4,4] | +4.0930e-04 | +5.6347e-04 (+37.7 %) | +4.4966e-04 (+9.9 %) | +3.8214e-04 (-6.6 %) | +3.9395e-04 (-3.8 %) | +3.9890e-04 (-2.5 %) |
+| Cnv Phi[5,1] | -3.5380e-03 | -3.5025e-03 (-1.0 %) | -3.3043e-03 (-6.6 %) | -3.4750e-03 (-1.8 %) | -3.5280e-03 (-0.3 %) | -3.5417e-03 (+0.1 %) |
+| Cnp Phi[5,3] | +7.4940e-04 | +1.4492e-03 (+93.4 %) | +1.1604e-03 (+54.8 %) | +7.7734e-04 (+3.7 %) | +8.0505e-04 (+7.4 %) | +7.8548e-04 (+4.8 %) |
+| Cnr Phi[5,5] | +2.7900e-03 | +3.4269e-03 (+22.8 %) | +2.5603e-03 (-8.2 %) | +2.5680e-03 (-8.0 %) | +2.6518e-03 (-5.0 %) | +2.6469e-03 (-5.1 %) |
 | **ψ lift (deg)** | **+0.00** | **-2.51** | **+0.00** | **+0.00** | **-0.02** | **-0.05** |
-| eig Phi[:2,:2] | 3.1060e-01, 3.6030e-02 | 3.0898e-01, 3.2221e-02 | 3.0590e-01, 3.4223e-02 | 3.0641e-01, 3.6335e-02 | 3.0918e-01, 3.7144e-02 | 3.0783e-01, 3.6889e-02 |
-| **Phi_rot[0,0]** | **+3.1060e-01** | **+3.0898e-01** (-0.52 %) | **+3.0590e-01** (-1.51 %) | **+3.0641e-01** (-1.35 %) | **+3.0918e-01** (-0.46 %) | **+3.0783e-01** (-0.89 %) |
-| Phi_rot[0,1] (should be 0) | +0.0e+00 | -2.0e-21 | -1.3e-21 | +4.0e-22 | -3.1e-20 | +4.8e-20 |
+| eig Phi[:2,:2] | 3.1060e-01, 3.6030e-02 | 3.0898e-01, 3.2221e-02 | 3.0590e-01, 3.4223e-02 | 3.0641e-01, 3.6335e-02 | 3.0814e-01, 3.7010e-02 | 3.0802e-01, 3.6912e-02 |
+| **Phi_rot[0,0]** | **+3.1060e-01** | **+3.0898e-01** (-0.52 %) | **+3.0590e-01** (-1.51 %) | **+3.0641e-01** (-1.35 %) | **+3.0814e-01** (-0.79 %) | **+3.0802e-01** (-0.83 %) |
+| Phi_rot[0,1] (should be 0) | +0.0e+00 | -2.0e-21 | -1.3e-21 | +1.5e-23 | -6.5e-21 | +8.7e-21 |
 
-Other outputs (from `comparison_global.txt` and the `sim_global.txt` report):
+Other outputs (from `comparison_global_b.txt` and the `sim_global_b.txt` report):
 
 - **d0** (true −0.362, −0.154): GlobalPhi −0.361, −0.155 (FFAero uses it too). aero_id: −0.357,
-  −0.159 / −0.359, −0.157 / −0.366, −0.149.
-- **aero_id wind** (true 0 / 3.000 / 2.828 m/s): 0 (too little to tell a direction) / 2.99 /
-  2.83 m/s, see `sim_global.txt`.
+  −0.159 / −0.359, −0.157 / −0.366, −0.150.
+- **aero_id wind** (true 0 / 3.000 / 2.828 m/s): 0 (too little to tell a direction) / 2.998 /
+  2.826 m/s, direction error 0.2° and 0.1°.
 - **R²:**
   - aero_id: forces 0.996 to 1.000, moments 0.96 to 0.99.
   - FFAero, against the GlobalPhi actuation residual: Fx 0.992, Fy 0.985, Fz 0.967, Mx 0.742,
