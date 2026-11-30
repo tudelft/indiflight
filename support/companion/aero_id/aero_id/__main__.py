@@ -29,6 +29,7 @@ from .model import FitConfig, parse_grid
 from .phases import PHASES, PhaseTracker, parse_phase_list
 from .pipeline import MODES, Estimator, Pipeline
 from .source import BflSource, CsvSource
+from .uplink import Uplink
 
 
 def main(argv=None):
@@ -84,6 +85,11 @@ def main(argv=None):
     g.add_argument("--no-imu-offset", action="store_true", help="Do not fit the IMU offset from the CG")
     g.add_argument("--no-elevon-freestream", action="store_true", help="No Ce_m, Ce_n terms")
 
+    g = p.add_argument_group("return path to the FC (ext_model_mode 1 or 2 on the FC)")
+    g.add_argument("--uplink", metavar="TTY", help="Send the final fit to the FC on this serial device (the blackbox "
+                   "UART that bbstream_cli reads; opened write-only, settings untouched)")
+    g.add_argument("--uplink-interval-ms", type=float, default=20., help="Pause after each packet")
+
     g = p.add_argument_group("output")
     g.add_argument("--out", metavar="JSONL", help="Append every fit as a JSON line")
     g.add_argument("--once", action="store_true", help="Exit after the final fit")
@@ -116,9 +122,20 @@ def main(argv=None):
     out = open(args.out, "a") if args.out else None
     done = {"final": False}
 
+    uplink = None
+    if args.uplink:
+        try:
+            uplink = Uplink(Uplink.open_tty(args.uplink), interval_s=args.uplink_interval_ms * 1e-3, log=logger)
+        except OSError as e:
+            p.error(f"--uplink {args.uplink}: {e}")
+
     def on_result(kind, t, res, ms):
         logger(f"\n[{kind}] t = {t:.2f} s, solved in {ms:.1f} ms\n{res.summary()}")
-        line = json.dumps(dict(kind=kind, t=float(t), solve_ms=ms, wall=time.time(), **res.to_dict()))
+        fit_id = None
+        if uplink is not None:
+            fit_id = uplink.send(res, final=True)
+        line = json.dumps(dict(kind=kind, t=float(t), solve_ms=ms, wall=time.time(), uplink_fit_id=fit_id,
+                               **res.to_dict()))
         if out:
             out.write(line + "\n")
             out.flush()
@@ -134,7 +151,7 @@ def main(argv=None):
         est = Estimator(cfg, mode=mode, wind=args.wind, refine=args.refine, log=logger,
                         wind_from_deg=args.wind_dir, max_dir_change=args.max_dir_change or None)
         return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup,
-                        tracker=tracker, on_result=on_result, log=logger)
+                        tracker=tracker, on_result=on_result, uplink=uplink, log=logger)
 
     #%% understand header and units
     t0 = time.perf_counter()
@@ -177,6 +194,9 @@ def main(argv=None):
     logger(f"\n{pipe.rows} rows ({pipe.rows / max(pipe.fs or 1, 1):.0f} s of flight) in {t1 - t_read:.1f} s processing "
         f"(+{t_read - t0:.1f} s loading), max RSS {rss:.0f} MB; samples per phase: "
         + ", ".join(f"{k} {v}" for k, v in zip(PHASES, pipe.est.count)))
+    if uplink is not None:
+        uplink.close(wait_s=0. if args.log else 5.)
+        logger("uplink: " + (", ".join(f"fit {i} {o}" for i, o in uplink.history) or "nothing acked"))
     if out:
         out.close()
     return 0

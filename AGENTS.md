@@ -171,6 +171,20 @@ Deploy with the cross-compiler container like bbstream (`--wd=support/companion/
 To run a SIL flight through the deployed pipeline on the Pi in real time (socat pty + `pv` into `live.sh`), see
 "Replaying a SIL flight on the companion" in the aero_id README.
 
+## External model uplink (ext_model)
+
+`flight/ext_model.c` (`USE_EXT_MODEL`, needs `USE_BLACKBOX`) receives a craft model from the
+companion on the RX line of the blackbox UART (packet mode opens the port `MODE_RXTX`). The wire
+format is in `ext_model.h` and `support/companion/aero_id/aero_id/uplink.py`: change them together,
+and regenerate the golden vector, which is in both `src/test/unit/ext_model_unittest.cc` and
+`aero_id/selftest.py`. A new layout gets a new `EXT_MODEL_LAYOUT` number. The setting is
+`ext_model_mode` (`PG_EXT_MODEL_CONFIG`, 0 off, 1 shadow, 2 apply). The ack goes into the blackbox
+fields `ext_model_id` and `ext_model_status`. The only consumer is `pos_att_df.c` (it overrides `posRuntime.df_phi`/`df_k` locally), through
+`extModelApplied()`, which returns NULL unless the model is applied: in mode 2, armed, and not during
+the learner query, the catapult launch or the throw idle hold. The parser task is `TASK_EXT_MODEL`;
+the MOCKUP runs it from `tick()` and takes bytes through `extModelMockupRx()`
+(`windSpinTailsitterSim.py --ext-model fits.jsonl`).
+
 ## Adding or modifying a blackbox log signal
 
 Logged signals (per-loop fields, as opposed to header values) are defined only in
