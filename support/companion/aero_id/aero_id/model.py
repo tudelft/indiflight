@@ -8,8 +8,8 @@ except phi (in eta), the elevon zero angles d0 and the wind. Here:
   needed. The actuation part is the linear superset of GlobalPhi's: per rotor w^2 and w^2 d (this
   absorbs d0 and GlobalPhi's sum/difference structure), servo rate and acceleration (GlobalPhi
   cxdd, cydd, cmdd, cmddd, cndd), rotor acceleration (cnwd) and rotor gyroscopic terms, the IMU
-  offset r, and the rigid body with known mass and inertia (target I Odot + O x I O). Aero: the 12
-  Phi coefficients and Ce_m, Ce_n of tailsitter_id.aero_fit.
+  offset r, and the rigid body with known mass and inertia (target I Odot + O x I O). Aero: the 14
+  Phi coefficients of GlobalPhi (incl. the couplings Cyu, Czv) and Ce_m, Ce_n of tailsitter_id.aero_fit.
 - **Wind speed Vw and phi**: the statistics are kept for every point of a grid (Vw x phi). The
   airspeed is v - Vw n, with the wind direction n given (see pipeline.Estimator). A solve fits every
   grid point, takes the one with the least weighted residual, refines it with a parabola per axis
@@ -32,18 +32,21 @@ from .phases import PHASES
 
 # --- aero model, as tailsitter_id/aero_fit.py (keep in sync) ----------------------------------------
 
-AERO_NAMES = ["Cxu", "Czu", "Cyv", "Czw", "Cmu", "Clv", "Cnv", "Cmw", "Clp", "Cnp", "Cmq", "Cnr", "Ce_m", "Ce_n"]
-# (row, col) in Phi of each of the 12 Phi coefficients (mirrored to (col, row))
+PHI_NAMES = ["Cxu", "Czu", "Cyv", "Czw", "Cmu", "Clv", "Cnv", "Cmw", "Clp", "Cnp", "Cmq", "Cnr", "Cyu", "Czv"]
+AERO_NAMES = PHI_NAMES + ["Ce_m", "Ce_n"]
+N_PHI = len(PHI_NAMES)
+# (row, col) in Phi of each of the Phi coefficients (mirrored to (col, row))
 PHI_ENTRIES = {
     "Cxu": (0, 0), "Czu": (0, 2), "Cyv": (1, 1), "Czw": (2, 2), "Cmu": (0, 4), "Clv": (1, 3),
     "Cnv": (1, 5), "Cmw": (2, 4), "Clp": (3, 3), "Cnp": (3, 5), "Cmq": (4, 4), "Cnr": (5, 5),
+    "Cyu": (0, 1), "Czv": (1, 2),
 }
 N_AERO = len(AERO_NAMES)
 
 
 def phi_matrix(theta):
     Phi = np.zeros((6, 6))
-    for k, name in enumerate(AERO_NAMES[:12]):
+    for k, name in enumerate(PHI_NAMES):
         i, j = PHI_ENTRIES[name]
         Phi[i, j] = Phi[j, i] = theta[k]
     return Phi
@@ -72,9 +75,10 @@ ROW_TERMS = {
 }
 R_IMU_NAMES = ["r_imu_x", "r_imu_y", "r_imu_z"]
 
-# raw aero columns: 12 Phi entries, elevon parts with d (My, Mz) and the eta*w part multiplied by d0
-N_AERO_RAW = 15
-_CE_M_A, _CE_N_A, _E_B = 12, 13, 14
+# raw aero columns: the Phi entries, elevon parts with d (My, Mz) and the eta*w part multiplied by d0
+N_AERO_RAW = N_PHI + 3
+_CE_M_A, _CE_N_A, _E_B = N_PHI, N_PHI + 1, N_PHI + 2
+_CE_M, _CE_N = N_PHI, N_PHI + 1  # effective elevon columns (index into AERO_NAMES)
 
 
 def act_param_names(imu_offset=True):
@@ -83,7 +87,7 @@ def act_param_names(imu_offset=True):
 
 
 def _aero_raw_cols(r):
-    cols = [k for k, name in enumerate(AERO_NAMES[:12]) if r in PHI_ENTRIES[name]]
+    cols = [k for k, name in enumerate(PHI_NAMES) if r in PHI_ENTRIES[name]]
     if r == 4:
         cols += [_CE_M_A, _E_B]
     elif r == 5:
@@ -92,11 +96,11 @@ def _aero_raw_cols(r):
 
 
 def _aero_eff_cols(r):
-    cols = [k for k, name in enumerate(AERO_NAMES[:12]) if r in PHI_ENTRIES[name]]
+    cols = [k for k, name in enumerate(PHI_NAMES) if r in PHI_ENTRIES[name]]
     if r == 4:
-        cols += [12]
+        cols += [_CE_M]
     elif r == 5:
-        cols += [13]
+        cols += [_CE_N]
     return cols
 
 
@@ -196,7 +200,7 @@ class Statistics:
         return out
 
     def aero_raw(self, s, wind_dir):
-        """Raw aero regressors on the grid: (G, N, 15)."""
+        """Raw aero regressors on the grid: (G, N, N_AERO_RAW)."""
         q = s['q'] / np.maximum(np.linalg.norm(s['q'], axis=1, keepdims=True), 1e-9)
         vB0 = quat_rotate_inv(q, s['v'])
         n = len(vB0)
@@ -211,7 +215,7 @@ class Statistics:
         eta = eta.reshape(self.G, n)
         vBg = np.repeat(vB, len(self.phis), axis=0)                 # (G, N, 3)
         etaB = np.concatenate((vBg, np.broadcast_to(O, vBg.shape)), axis=2)
-        # the 12 Phi columns differ per row (-eta etaB_j in row i, -eta etaB_i in row j): see rows_aero()
+        # the Phi columns differ per row (-eta etaB_j in row i, -eta etaB_i in row j): see rows_aero()
         A = np.zeros((self.G, n, N_AERO_RAW))
         self._eta, self._etaB = eta, etaB
         d = s['d']
@@ -227,7 +231,7 @@ class Statistics:
         eta, etaB = self._eta, self._etaB
         out = []
         for k in _aero_raw_cols(r):
-            if k < 12:
+            if k < N_PHI:
                 i, j = PHI_ENTRIES[AERO_NAMES[k]]
                 other = j if r == i else i
                 out.append(-eta * etaB[:, :, other])
@@ -285,12 +289,12 @@ class Statistics:
         T = np.zeros((kf + len(eff), kf + ka))
         T[:nact, :nact] = np.eye(nact)
         for e, k in enumerate(eff):
-            if k < 12:
+            if k < N_PHI:
                 T[nact + e, nact + raw.index(k)] = 1.
             else:
-                T[nact + e, nact + raw.index(_CE_M_A if k == 12 else _CE_N_A)] = 1.
+                T[nact + e, nact + raw.index(_CE_M_A if k == _CE_M else _CE_N_A)] = 1.
                 if self.cfg.elevon_freestream:
-                    s = (d0[0] + d0[1]) if k == 12 else (d0[0] - d0[1])
+                    s = (d0[0] + d0[1]) if k == _CE_M else (d0[0] - d0[1])
                     T[nact + e, nact + raw.index(_E_B)] = s
         T[-2, -2] = T[-1, -1] = 1.
         return T @ G @ T.T
@@ -369,9 +373,9 @@ class Statistics:
         cost = (sse * weights ** 2).sum(axis=1).reshape(len(self.Vw), len(self.phis))
         return cost, weights, N
 
-    def solve(self, phases=None, wind_dir=None, wind_source=None, weights=None, at=None):
-        """Fit at the best grid point (refined: parabola per axis, statistics interpolated there), or
-        at=(Vw, phi) interpolated. Returns a FitResult, or None with too few samples."""
+    def solve(self, phases=None, wind_dir=None, wind_source=None, weights=None):
+        """Fit at the best grid point (refined: parabola per axis, statistics interpolated there).
+        Returns a FitResult, or None with too few samples."""
         cfg = self.cfg
         phases = cfg.phases if phases is None else phases
         C, wts, N = self.scan(phases, weights)
@@ -383,8 +387,6 @@ class Statistics:
         iv, ip = np.unravel_index(int(np.argmin(C)), C.shape)
         Vw_hat, curv_v = _refine(self.Vw, C[:, ip], iv)
         phi_hat, curv_p = _refine(self.phis, C[iv, :], ip)
-        if at is not None:
-            Vw_hat, phi_hat = at
         # statistics at (Vw_hat, phi_hat): Lagrange interpolation over 3 nodes per axis
         wgrid = np.zeros((nv, nphi))
         for (jv, cv) in _lagrange(self.Vw, iv, Vw_hat):
@@ -507,6 +509,7 @@ class FitResult:
     grid_phi: np.ndarray
     mass: float
     inertia: tuple
+    onboard_from_deg: float = None  # latest valid onboard wind estimate (from, deg), for comparison
 
     def to_dict(self):
         f = lambda a: [None if not np.isfinite(v) else float(v) for v in np.ravel(a)]
@@ -521,7 +524,7 @@ class FitResult:
             wind_speed_std=g(self.wind_speed_std), wind=self.wind, d0=self.d0, d0_source=self.d0_source,
             r2=dict(zip(ROWS, f(self.r2))), cost=g(self.cost),
             cost_grid=dict(Vw=f(self.grid_Vw), phi=f(self.grid_phi), cost=[f(r) for r in self.cost_grid]),
-            mass=self.mass, inertia=list(self.inertia))
+            mass=self.mass, inertia=list(self.inertia), onboard_from_deg=self.onboard_from_deg)
 
     def summary(self):
         a = dict(zip(AERO_NAMES, self.theta_aero))

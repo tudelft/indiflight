@@ -1,7 +1,10 @@
 """Fit the tailsitter model (actuation + aero + elevon freestream) from the live blackbox stream.
 
-The model has the structure of tailsitterGlobalPhi.py. The wind speed is estimated along the wind
-direction from the onboard estimator (or --wind-dir), and the direction is refined around it.
+The model has the structure of tailsitterGlobalPhi.py. The wind (--wind-mode):
+  onboard  direction from --wind-dir or the onboard estimator, fixed; live statistics, cheap fits
+  global   direction and speed searched on the whole flight, after the data collection (default)
+  spin     as global, but the wind from the spin phase only
+  --wind N E fixes the wind (no estimation).
 
 On the companion:
   bbstream_cli -d /dev/serial0 -b 2000000 -o /dev/stdout -H params.csv \\
@@ -21,7 +24,7 @@ import time
 from . import units as Units
 from .model import FitConfig, parse_grid
 from .phases import PHASES, PhaseTracker, parse_phase_list
-from .pipeline import Estimator, Pipeline
+from .pipeline import MODES, Estimator, Pipeline
 from .source import BflSource, CsvSource
 
 
@@ -32,37 +35,40 @@ def main(argv=None):
     mut_excl = g.add_mutually_exclusive_group(required=True)
     mut_excl.add_argument("--csv", metavar="PATH", help="bbstream_cli CSV, '-' for stdin")
     mut_excl.add_argument("--log", metavar="BFL", help="Replay a log file (PC, needs indiflight_log_tools)")
+    g.add_argument("--crop", nargs=2, type=float, metavar=("START", "END"),
+                   help="With --log: only the samples from START to END s after the first one (e.g. a log without fc_phase)")
     g.add_argument("--follow", action="store_true", help="--csv is a growing file: keep reading (like tail -f)")
     g.add_argument("--idle-timeout", type=float, default=None, help="With --follow: stop after this many seconds without rows")
     g.add_argument("--params", metavar="CSV", help="Streaming (--csv): the header values of the streamed log, written by bbstream_cli -H "
                      "(acc_1G etc.). Waited for up to 30 s if it does not exist yet. With --log the log's own header is used")
     g.add_argument("--acc-1g", type=float, default=2048, help="acc_1G if there is no header")
     g.add_argument("--high-res", type=int, default=0, help="blackbox_high_resolution if there is no header")
+    g.add_argument("--acc-lpf-hz", type=float, default=50., help="acc_lpf_hz (onboard PT2 of accSmooth) if there is no header")
     g.add_argument("--batch", type=int, default=64, help="Rows per processing block")
 
     g = p.add_argument_group("phases (" + ", ".join(PHASES) + ", or 'all')")
     g.add_argument("--phases", default="launch,probing,recovery,spin,waypoints", help="Phases used by the fit")
-    g.add_argument("--hover-speed", type=float, default=0.5, help="Trigger: speed below (m/s) after WAYPOINT_MODE ended")
-    g.add_argument("--hover-rate", type=float, default=0.5, help="Trigger: body rate below (rad/s)")
-    g.add_argument("--hover-time", type=float, default=1.0, help="Trigger: for this long (s)")
     g.add_argument("--update-every", type=float, default=None, metavar="S", help="Also fit every S seconds during the waypoints")
     g.add_argument("--warmup", type=float, default=0.5, help="Seconds skipped after the start and after a gap (filter settles)")
+    g.add_argument("--min-height", type=float, default=0.3, metavar="M",
+                   help="Without a throw: leave out samples less than this above the arming point (on the ground; "
+                        "needs pos[2] in the stream). 0: off")
 
     g = p.add_argument_group("wind")
-    g.add_argument("--wind-dir", nargs="+", default=["log"], metavar="DIR",
-                   help="Start of the direction search: 'log' (the onboard wind estimator in the stream) or N E D, "
-                        "the direction the air moves to")
-    g.add_argument("--wind-speed", type=float, default=None, metavar="V",
-                   help="Fix the wind speed (m/s) along the start direction: overrides all wind estimation (testing)")
-    g.add_argument("--no-dir-search", action="store_true", help="Use the start direction as it is")
-    g.add_argument("--max-dir-change", type=float, default=20., metavar="DEG",
-                   help="Largest change of the direction search from the start")
+    g.add_argument("--wind-mode", choices=MODES[:3], default="global",
+                   help="onboard: direction from --wind-dir or the onboard estimator, never changed, live statistics; "
+                        "global: direction and speed searched on the whole flight at the fit; spin: as global, "
+                        "the wind from the spin phase only")
+    g.add_argument("--wind-dir", nargs=3, type=float, default=None, metavar=("N", "E", "D"),
+                   help="--wind-mode onboard: this direction (the air moves to) instead of the onboard estimator")
+    g.add_argument("--wind", nargs=2, type=float, default=None, metavar=("N", "E"),
+                   help="Fix the wind (m/s, the air moves to): no wind estimation (testing; 0 0 indoors)")
     g.add_argument("--wind-speeds", default="0:8:0.5", help="Wind speed grid (m/s): a:b:step or v1,v2,...")
 
     g = p.add_argument_group("model")
     g.add_argument("--phi-grid", default="0:0.8:0.2", help="phi grid: a:b:step or v1,v2,... (one value: phi fixed)")
     g.add_argument("--refine", type=int, default=2, help="Levels of exact local grids (from the buffer) around the "
-                   "grid estimate, each with a 4 times finer step; 0: interpolate the grid only")
+                   "grid estimate, each with a 4 times finer step; 0: interpolate the grid only. Not in --wind-mode onboard")
     g.add_argument("--d0", nargs="+", default=["auto"], metavar="D0",
                    help="Elevon zero angles (rad), two values, or 'auto' (from the pitch actuation)")
     g.add_argument("--mass", type=float, default=0.564)
@@ -70,7 +76,6 @@ def main(argv=None):
     g.add_argument("--filter-hz", type=float, default=10., help="Low-pass of all signals (tailsitterGlobalPhi: 10)")
     g.add_argument("--no-imu-offset", action="store_true", help="Do not fit the IMU offset from the CG")
     g.add_argument("--no-elevon-freestream", action="store_true", help="No Ce_m, Ce_n terms")
-    g.add_argument("--buffer-s", type=float, default=1800., help="Flight time buffered for direction changes and the refinement")
 
     g = p.add_argument_group("output")
     g.add_argument("--out", metavar="JSONL", help="Append every fit as a JSON line")
@@ -84,16 +89,16 @@ def main(argv=None):
         d0 = "auto" if args.d0 == ["auto"] else tuple(float(v) for v in args.d0)
         if d0 != "auto" and len(d0) != 2:
             raise ValueError("--d0 takes two values or 'auto'")
-        wind_dir = "log" if args.wind_dir == ["log"] else tuple(float(v) for v in args.wind_dir)
-        if wind_dir != "log" and len(wind_dir) != 3:
-            raise ValueError("--wind-dir takes 'log' or N E D")
+        if args.wind_dir is not None and (args.wind_mode != "onboard" or args.wind is not None):
+            raise ValueError("--wind-dir is for --wind-mode onboard (and not with --wind)")
+        mode = "fixed" if args.wind is not None else args.wind_mode
         cfg = FitConfig(phases=parse_phase_list(args.phases), wind_speeds=parse_grid(args.wind_speeds),
                         phi_grid=parse_grid(args.phi_grid), d0=d0, imu_offset=not args.no_imu_offset,
                         elevon_freestream=not args.no_elevon_freestream, mass=args.mass, inertia=tuple(args.inertia))
     except ValueError as e:
         p.error(str(e))
 
-    fallback = dict(acc_1g=args.acc_1g, high_resolution=args.high_res)
+    fallback = dict(acc_1g=args.acc_1g, high_resolution=args.high_res, acc_lpf_hz=args.acc_lpf_hz)
 
     # cmdline logging and output config
     logger = (lambda *a: None) if args.quiet else (lambda *a: print(*a, file=sys.stderr, flush=True))
@@ -112,18 +117,17 @@ def main(argv=None):
             done["final"] = True
 
     #%% pipeline factory (the units are given when it is called)
-    tracker = PhaseTracker(args.hover_speed, args.hover_rate, args.hover_time)
+    tracker = PhaseTracker(min_height=args.min_height)
 
     def make(units):
-        est = Estimator(cfg, wind_dir=wind_dir, wind_speed=args.wind_speed, fit_dir=not args.no_dir_search,
-                        max_dir_change_deg=args.max_dir_change, refine=args.refine, buffer_s=args.buffer_s, log=logger)
+        est = Estimator(cfg, mode=mode, wind_dir=args.wind_dir, wind=args.wind, refine=args.refine, log=logger)
         return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup, update_every_s=args.update_every,
                         tracker=tracker, on_result=on_result, log=logger)
 
     #%% understand header and units
     t0 = time.perf_counter()
     if args.log:
-        source = BflSource(args.log, make(Units.Units()).names, batch=args.batch)
+        source = BflSource(args.log, make(Units.Units()).names, batch=args.batch, crop=args.crop)
         units = Units.Units.from_header(source.params, **fallback)
     else:
         params = {}

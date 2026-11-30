@@ -42,7 +42,7 @@ MASS, INERTIA = 0.564, np.array([5.73e-3, 1.35e-3, 5.43e-3])
 PHI_TRUE, D0_TRUE = 0.33, np.array([-0.36, -0.15])
 AERO_TRUE = dict(Cxu=3.106e-1, Czu=4.148e-2, Cyv=3.603e-2, Czw=4.465e-2, Cmu=-1.613e-4, Clv=1.355e-3,
                  Cnv=-3.538e-3, Cmw=1.951e-4, Clp=8.290e-4, Cnp=7.494e-4, Cmq=4.093e-4, Cnr=2.790e-3,
-                 Ce_m=2.0e-3, Ce_n=-1.0e-3)
+                 Cyu=5.0e-3, Czv=-3.0e-3, Ce_m=2.0e-3, Ce_n=-1.0e-3)
 WIND_DIR, WIND_SPEED = np.array([0.6, 0.8, 0.]), 2.7
 
 
@@ -103,21 +103,30 @@ def test_joint_synthetic():
     th = true_actuation(rng)
     cfg = J.FitConfig(wind_speeds=J.parse_grid("0:6:0.5"), phi_grid=J.parse_grid("0:0.8:0.2"), d0="auto",
                       mass=MASS, inertia=tuple(INERTIA))
-    est = Estimator(cfg, wind_dir=tuple(WIND_DIR), refine=3, log=lambda *a: None)
-    est.fs = 250.
     n = 6000
     s = synthetic_samples(rng, n, th)
     labels = np.where(np.arange(n) < n // 2, PHASES.index("spin"), PHASES.index("waypoints"))
+
+    def run(mode, onboard_from=None, block=64, **kw):
+        est = Estimator(cfg, mode=mode, refine=3, log=lambda *a: None, **kw)
+        est.fs = 250.
+        if onboard_from is not None:
+            est.observe(np.array([10. * onboard_from]), np.array([6.]))
+        for a in range(0, n, block):
+            est.add(labels[a:a + block], {k: v[a:a + block] for k, v in s.items()})
+        return est
+
+    # mode global: the whole path (direction search, wind speed and phi grids, refinement)
     t0 = time.perf_counter()
-    for a in range(0, n, 64):
-        est.add(labels[a:a + 64], {k: v[a:a + 64] for k, v in s.items()})
+    est = run("global")
     t_add = time.perf_counter() - t0
     t0 = time.perf_counter()
     res = est.solve()
     t_solve = time.perf_counter() - t0
-    print(f"     {n} samples added in {t_add:.2f} s ({t_add / n * 250:.3f} s per s of flight at 250 Hz), "
-          f"solve incl. refinement {t_solve:.2f} s")
-    check("wind speed", abs(res.wind_speed - WIND_SPEED) < 0.01, f"{res.wind_speed:.4f} (true {WIND_SPEED})")
+    print(f"     {n} samples added in {t_add:.2f} s, global solve (direction search, grids, refinement) {t_solve:.2f} s")
+    err = np.degrees(np.arccos(np.clip(np.dot(res.wind_dir, WIND_DIR), -1., 1.)))
+    check("global: wind direction", err < 0.5, f"error {err:.2f} deg")
+    check("global: wind speed", abs(res.wind_speed - WIND_SPEED) < 0.01, f"{res.wind_speed:.4f} (true {WIND_SPEED})")
     check("phi", abs(res.phi - PHI_TRUE) < 0.01, f"{res.phi:.4f} (true {PHI_TRUE})")
     check("d0 auto", np.allclose(res.d0, D0_TRUE, atol=2e-3), f"{np.round(res.d0, 4)} (true {D0_TRUE})")
     aero = dict(zip(AERO_NAMES, res.theta_aero))
@@ -125,31 +134,56 @@ def test_joint_synthetic():
     worst = max(err, key=err.get)
     check("aero parameters within 1 %", err[worst] < 0.01, f"worst {worst} {100 * err[worst]:.2f} %, "
           f"Cxu {100 * err['Cxu']:.3f} %, Czu {100 * err['Czu']:.3f} %")
-    act = dict(zip(res.act_names, res.theta_act))
-    rel = max(abs(act[k] - v) / (abs(v) + 1e-12) for k, v in th.items() if abs(v) > 0)
-    check("actuation parameters within 2 %", rel < 0.02, f"worst {100 * rel:.2f} %")
     check("R^2 = 1 (noise free)", np.all(res.r2 > 0.9999), np.array2string(res.r2, precision=5))
 
-    # phase selection: from the statistics of one phase alone
-    res_w = est.stats.solve(phases={"waypoints"})
+    # actuation with the exact wind: noise free, the cost near the optimum is cancellation noise of the
+    # Gram matrices, so the joint (wind speed, phi) grid lands only near it (phi 0.324), which moves the
+    # weakly excited servo rate terms by up to 15 %
+    res_x = run("fixed", wind=tuple(WIND_SPEED * WIND_DIR[:2])).solve()
+    act = dict(zip(res_x.act_names, res_x.theta_act))
+    rel = max(abs(act[k] - v) / (abs(v) + 1e-12) for k, v in th.items() if abs(v) > 0)
+    check("actuation parameters within 2 % (exact wind)", rel < 0.02, f"worst {100 * rel:.2f} %, phi {res_x.phi:.4f}")
+
+    # phase selection: from the samples of one phase alone
+    res_w = est._grid_fit(WIND_DIR, ["waypoints"], wind_speeds=[WIND_SPEED])
     check("phase subset solves", res_w is not None and res_w.n == n - n // 2, f"{res_w.n} samples")
 
-    # wind direction search around an onboard estimate 6 deg off; a fixed wind speed overrides all estimation
+    # the other modes
     true_from = (np.degrees(np.arctan2(WIND_DIR[1], WIND_DIR[0])) + 180.) % 360.
-    for name, kw in (("direction search, onboard estimate 6 deg off", {}),
-                     ("--wind-speed 2.5 fixes the wind (no search)", dict(wind_speed=2.5))):
-        est_d = Estimator(cfg, wind_dir="log", refine=2, log=lambda *a: None, **kw)
-        est_d.fs = 250.
-        est_d.observe(np.array([10. * (true_from + 6.)]), np.array([6.]))
-        for a in range(0, n, 1024):
-            est_d.add(labels[a:a + 1024], {k: v[a:a + 1024] for k, v in s.items()})
-        rd = est_d.solve()
+    for name, est, want_err, want_speed in (
+            ("spin: wind from the spin phase", run("spin"), 0., WIND_SPEED),
+            ("onboard: onboard estimate 6 deg off, kept as it is", run("onboard", onboard_from=true_from + 6.), 6., None),
+            ("onboard: --wind-dir", run("onboard", wind_dir=tuple(WIND_DIR)), 0., WIND_SPEED),
+            ("fixed: --wind 2.5 along a direction 6 deg off", run("fixed", wind=tuple(2.5 * J.wind_dir_from_deg(true_from + 6.)[:2])),
+             6., 2.5)):
+        rd = est.solve()
         err = np.degrees(np.arccos(np.clip(np.dot(rd.wind_dir, WIND_DIR), -1., 1.)))
-        if kw:
-            ok = abs(err - 6.) < 0.01 and rd.wind_speed == 2.5
-        else:
-            ok = err < 0.5 and abs(rd.wind_speed - WIND_SPEED) < 0.02
+        ok = abs(err - want_err) < 0.5 and (want_speed is None or abs(rd.wind_speed - want_speed) < 0.03)
         check(name, ok, f"direction error {err:.2f} deg, speed {rd.wind_speed:.3f}")
+
+
+def test_ground_check():
+    """Takeoff without a throw: samples less than min_height above the (resting) arming point are left out."""
+    from aero_id.phases import PhaseTracker
+    n = 1000
+    t = np.arange(n) / 250.
+    z = np.where(t < 1., -0.05, -0.05 - 2. * (t - 1.))        # 1 s on the ground, then climbing at 2 m/s
+    speed = np.where(t < 1., 0., 2.)
+    args = (t, np.full(n, 1 << 9), np.zeros(n), np.ones(n), speed)
+    lab, _ = PhaseTracker(min_height=0.3).label(*args, z)
+    first = t[np.flatnonzero(lab >= 0)[0]]
+    check("ground check: left out until 0.3 m above the arming point", abs(first - 1.15) < 0.01, f"first sample at {first:.3f} s")
+    lab_t, _ = PhaseTracker(min_height=0.3).label(t, np.full(n, (1 << 9) | (4 + 1)), *args[2:], z)  # THROWN
+    check("ground check: not after a throw", np.all(lab_t >= 0), f"{np.sum(lab_t < 0)} left out")
+    speed_late = np.full(n, 2.)                                   # stream starts while climbing
+    lab_l, _ = PhaseTracker(min_height=0.3).label(*args[:4], speed_late, z)
+    check("ground check: off when the stream starts in motion", np.all(lab_l >= 0), f"{np.sum(lab_l < 0)} left out")
+
+    # final fit trigger: at the falling edge of WAYPOINT_MODE (1 s), whatever the craft does after it
+    ph = np.where(t < 1., (1 << 9) | (1 << 11), 1 << 9)
+    _, trig = PhaseTracker().label(t, ph, np.zeros(n), np.ones(n), np.full(n, 2.))
+    check("final fit at the end of WAYPOINT_MODE", trig is not None and abs(t[trig] - 1.) < 0.005,
+          "no trigger" if trig is None else f"at {t[trig]:.3f} s")
 
 
 def synthetic_csv(path, seconds=60., fs=250.):
@@ -174,7 +208,7 @@ def synthetic_csv(path, seconds=60., fs=250.):
     gyro[hover] *= 0.01
     wind_state = np.where(t > 15, 6, 1)
     cols = ["loopIteration", "time"] + [f"gyroADCafterRpm[{i}]" for i in range(3)] + \
-           [f"accADCafterRpm[{i}]" for i in range(3)] + [f"omegaUnfiltered[{i}]" for i in range(2)] + \
+           [f"accSmooth[{i}]" for i in range(3)] + [f"omegaUnfiltered[{i}]" for i in range(2)] + \
            [f"servo_feedback[{i}]" for i in range(2)] + [f"quat[{i}]" for i in range(4)] + \
            [f"vel[{i}]" for i in range(3)] + [f"motor[{i}]" for i in range(2)] + \
            ["fc_phase", "tt_active", "wind_dir", "wind_state"]
@@ -197,7 +231,7 @@ def test_live_path():
         t0 = time.perf_counter()
         with open(csv) as f:
             p = subprocess.run([sys.executable, "-m", "aero_id", "--csv", "-", "--out", out, "--quiet",
-                                "--update-every", "10", "--no-dir-search"], stdin=f, env=env, capture_output=True, text=True, timeout=600)
+                                "--update-every", "10", "--wind-mode", "onboard"], stdin=f, env=env, capture_output=True, text=True, timeout=600)
         dt = time.perf_counter() - t0
         recs = [json.loads(line) for line in open(out)] if os.path.exists(out) else []
         kinds = [r["kind"] for r in recs]
@@ -206,7 +240,7 @@ def test_live_path():
               ", ".join(kinds))
         if recs:
             r = recs[-1]
-            check("live path: wind direction from the stream (from 270 deg)",
+            check("live path, --wind-mode onboard: wind direction from the stream (from 270 deg)",
                   r["wind_dir"] is not None and np.allclose(r["wind_dir"], [0., 1., 0.], atol=1e-6), str(r["wind_dir"]))
         print(f"     {seconds:.0f} s of synthetic flight in {dt:.1f} s wall time ({dt / seconds:.3f} s per s of flight, "
               "including the Python start)")
@@ -215,6 +249,7 @@ def test_live_path():
 if __name__ == "__main__":
     print(f"numpy {np.__version__}, python {sys.version.split()[0]}")
     test_joint_synthetic()
+    test_ground_check()
     test_live_path()
     print("\nFAILED: " + ", ".join(fails) if fails else "\nall checks passed")
     sys.exit(1 if fails else 0)

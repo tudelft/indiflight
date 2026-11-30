@@ -60,6 +60,19 @@ def test_filter():
         dref = np.diff(ref) * fs
         check(f"derivative {fc:g} Hz == Signal.dot()", yd[1:, c], dref, 1e-8)
 
+    # firmware PT2 (pt2FilterGain, common/filter.c) before the Butterworth, on the channels other than accSmooth
+    from scipy.signal import lfilter
+    bank = FilterBank([10.] * 2, fs, pt2_hz=[50., 0.])
+    y, _ = bank.run(t, x[:, :2])
+    rc = 1. / (2. * 1.553773974 * np.pi * 50.)  # the firmware's formula, written out
+    k = (1. / fs) / (rc + 1. / fs)
+    p = x[:, 0]
+    for _ in range(2):  # two PT1 stages y[n] = y[n-1] + k (x[n] - y[n-1]), starting at x[0]
+        p = lfilter([k], [1., k - 1.], p, zi=[(1. - k) * x[0, 0]])[0]
+    sos = butter(2, 10., "lowpass", fs=fs, output="sos")
+    check("PT2 50 Hz + Butterworth == firmware PT1 x 2 + sosfilt", y[:, 0], sosfilt(sos, p, zi=x[0, 0] * sosfilt_zi(sos))[0], 1e-10)
+    check("pt2_hz 0 passes through", y[:, 1], sosfilt(sos, x[:, 1], zi=x[0, 1] * sosfilt_zi(sos))[0], 1e-10)
+
 
 def capture(log_path, cfg, wind_dir):
     """Run the pipeline (fixed wind direction) and keep the samples it adds to the statistics."""
@@ -73,7 +86,7 @@ def capture(log_path, cfg, wind_dir):
 
     M.Statistics.add = add
     try:
-        est = Estimator(cfg, wind_dir=wind_dir, fit_dir=False, refine=0, log=lambda *a: None)
+        est = Estimator(cfg, mode="onboard", wind_dir=wind_dir, log=lambda *a: None)  # live statistics
         names = Pipeline(est, Units.Units()).names
         src = BflSource(log_path, names)
         pipe = Pipeline(est, Units.Units.from_header(src.params), log=lambda *a: None)
@@ -145,11 +158,11 @@ def test_fit(log_path, wind):
 
     # grids + refinement == exact at the point found
     cfg_g = M.FitConfig(d0=d0)
-    est_g = Estimator(cfg_g, wind_dir=wdir, fit_dir=False, refine=2, log=lambda *a: None)
+    est_g = Estimator(cfg_g, mode="global", refine=2, log=lambda *a: None)
     est_g.fs = 250.
     for a in range(0, N, 1024):
         est_g.add(np.full(min(1024, N - a), PHASES.index("waypoints")), {k: v[a:a + 1024] for k, v in sig.items()})
-    rg = est_g.solve()
+    rg = est_g._grid_fit(np.asarray(wdir, float), ["waypoints"])  # the grid fit of the global mode, direction known
     cfg_x = M.FitConfig(wind_speeds=np.array([rg.wind_speed]), phi_grid=np.array([rg.phi]), d0=d0)
     st_x = M.Statistics(cfg_x, wind_dir=np.asarray(wdir))
     for a in range(0, N, 1024):

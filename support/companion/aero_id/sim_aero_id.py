@@ -41,7 +41,8 @@ TRUE_PHI_MATRIX = np.array([
 TRUE_D0 = np.array([-3.618e-01, -1.540e-01])
 TRUE_R_IMU = np.array([-3.580e-02, -3.827e-03, +5.630e-03])  # IMU(r=...) of the sim
 PHI_NAMES = {"Cxu": (0, 0), "Czu": (0, 2), "Cyv": (1, 1), "Czw": (2, 2), "Cmu": (0, 4), "Clv": (1, 3),
-             "Cnv": (1, 5), "Cmw": (2, 4), "Clp": (3, 3), "Cnp": (3, 5), "Cmq": (4, 4), "Cnr": (5, 5)}
+             "Cnv": (1, 5), "Cmw": (2, 4), "Clp": (3, 3), "Cnp": (3, 5), "Cmq": (4, 4), "Cnr": (5, 5),
+             "Cyu": (0, 1), "Czv": (1, 2)}  # 0 in the sim
 
 
 def wind_name(w):
@@ -64,7 +65,7 @@ def fly(wind, wd, args):
         return os.path.join(logs, sorted(os.listdir(logs))[-1])
     cmd = [sys.executable, os.path.join(REPO, "support", "simulation", "windSpinTailsitterSim.py"),
            "--sil", os.path.abspath(args.lib), "--sil-profile-txt", os.path.abspath(args.profile),
-           "--throw", "--learn", "--no-vis", "--no-real-time", "--waypoints",
+           *args.sim_args, "--no-vis", "--no-real-time", "--waypoints",
            "--wind", *[str(v) for v in wind], "--waypoint-time", str(args.waypoint_time),
            *[a for s in args.set for a in ("--set", s)]]
     with open(os.path.join(wd, "console.txt"), "w") as f:
@@ -84,15 +85,15 @@ def packetise(log, out):
             f.write(encode_packet(k & 0xFF, data[i:i + PAYLOAD_MAX]))
 
 
-def run_aero_id(pkt, wd, bbstream, extra):
+def run_aero_id(pkt, wd, bbstream, extra, tag=""):
     """bbstream_cli -f packets | python -m aero_id --csv -, as on the companion."""
     params = os.path.join(wd, "params.csv")
-    out = os.path.join(wd, "fits.jsonl")
+    out = os.path.join(wd, f"fits{tag and '_' + tag}.jsonl")
     if os.path.exists(out):
         os.remove(out)
     env = dict(os.environ, PYTHONPATH=HERE + os.pathsep + os.environ.get("PYTHONPATH", ""))
     t0 = time.perf_counter()
-    with open(os.path.join(wd, "aero_id.txt"), "w") as err:
+    with open(os.path.join(wd, f"aero_id{tag and '_' + tag}.txt"), "w") as err:
         bbs = subprocess.Popen([bbstream, "-f", pkt, "-o", "/dev/stdout", "-H", params], stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL)
         aid = subprocess.run([sys.executable, "-m", "aero_id", "--csv", "-", "--params", params, "--out", out, *extra],
@@ -111,7 +112,8 @@ def one(wind, args, bbstream):
     t_fly = time.time() - t0
     pkt = os.path.join(wd, "stream.pkt")
     packetise(log, pkt)
-    fit, recs, dt, rc = run_aero_id(pkt, wd, bbstream, args.aero_id_args)
+    extra = args.aero_id_args + (["--wind", str(wind[0]), str(wind[1])] if args.true_wind else [])
+    fit, recs, dt, rc = run_aero_id(pkt, wd, bbstream, extra, args.tag)
     return dict(wind=wind, wd=wd, log=log, fit=fit, updates=recs, aero_id_s=dt, fly_s=t_fly, rc=rc)
 
 
@@ -137,6 +139,10 @@ def report(r, tol):
     else:
         print(f"  wind: speed {f['wind_speed']:.3f} m/s (true {speed:.3f}, error {f['wind_speed'] - speed:+.3f}), "
               f"direction error {dir_err:.1f} deg ({f['wind_source']})")
+    if f.get("onboard_from_deg") is not None and true_dir is not None:
+        a_ = np.radians(f["onboard_from_deg"])
+        ob = np.degrees(np.arccos(np.clip(np.dot([-np.cos(a_), -np.sin(a_), 0.], true_dir), -1, 1)))
+        print(f"  onboard estimate: from {f['onboard_from_deg']:.1f} deg, direction error {ob:.1f} deg")
     print(f"  phi {f['phi']:.3f} (true {TRUE_PHI:.3f}), d0 {np.round(f['d0'], 3)} (true {TRUE_D0}), "
           f"r_imu {np.round([f['actuation'][k] for k in ('r_imu_x', 'r_imu_y', 'r_imu_z')], 4)} (sim {TRUE_R_IMU})")
     print("  R^2 " + ", ".join(f"{k} {v:.3f}" for k, v in f["r2"].items()))
@@ -164,14 +170,20 @@ def main():
     p.add_argument("--jobs", type=int, default=2)
     p.add_argument("--lib", default=os.path.join(REPO, "obj", "main", "indiflight_MOCKUP.so"))
     p.add_argument("--profile", default=os.path.join(REPO, "configs", "profiles", "DarkO_ThrowToHover.txt"))
+    p.add_argument("--sim-args", default="--throw --learn",
+                   help="Arguments for windSpinTailsitterSim.py (one string), e.g. '--hover-time 20 --spin-dirs none' "
+                        "for a ground takeoff, hover and the waypoints, without throw, prober and spin")
     p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="CLI setting for the sim (repeatable)")
     p.add_argument("--waypoint-time", type=float, default=180.)
     p.add_argument("--refly", action="store_true", help="Fly again even if the run directory has a log")
     p.add_argument("--bbstream", help="bbstream_cli (default: ../bbstream/obj or ../bbstream/build)")
     p.add_argument("--aero-id-args", default="--update-every 20", help="Extra aero_id arguments (one string)")
+    p.add_argument("--tag", default="", help="Write fits_TAG.jsonl and aero_id_TAG.txt (several aero_id modes on one log)")
+    p.add_argument("--true-wind", action="store_true", help="Give aero_id the simulated wind (--wind N E, mode 4)")
     p.add_argument("--tol", type=float, default=5., help="Pass if Cxu and Czu are within this many percent")
     args = p.parse_args()
     args.aero_id_args = args.aero_id_args.split()
+    args.sim_args = args.sim_args.split()
     winds = [[float(v) for v in w.split(",")] for w in args.winds.split(";") if w.strip()]
     bbstream = find_bbstream(args.bbstream)
     if not os.path.isfile(args.lib):

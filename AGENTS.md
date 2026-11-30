@@ -114,10 +114,17 @@ python support/simulation/windSpinTailsitterSim.py --sil obj/main/indiflight_MOC
 tailsitter model with the structure of `tailsitterGlobalPhi.py` (`tailsitter_id/global_phi.py`):
 actuation + phi-theory aero + elevon freestream in one linear fit from per-phase Gram matrices
 (`aero_id/model.py`). The aero regressors follow `tailsitter_id/aero_fit.py`: change them together.
-Wind speed and phi are grids, evaluated in full, then refined exactly from a buffer of the filtered
-samples (`aero_id/pipeline.py`, `Estimator`). The wind direction is searched locally (at most
-`--max-dir-change`) around `--wind-dir` or the onboard `wind_dir` in the stream; `--wind-speed`
-fixes the wind for tests. d0 comes from the pitch actuation.
+The wind has four modes (`aero_id/pipeline.py`, `Estimator`): `onboard` (direction from `--wind-dir`
+or the onboard `wind_dir`, locked at the start of the waypoints; live statistics on the speed x phi
+grid, interpolated, no refinement), `global` (default; direction searched globally, every 30 deg then
+parabola steps, and speed on all fit phases, everything from the sample buffer at the fit), `spin`
+(as global, wind from the spin phase only) and `--wind N E` (fixed). The final fit runs at the falling
+edge of WAYPOINT_MODE in `fc_phase`. The accelerometer is `accSmooth` (onboard PT2 at `acc_lpf_hz`
+before the blackbox decimation, so no aliased vibration); all other channels get the same PT2 in
+`aero_id/filters.py`, then the 10 Hz Butterworth. The README has the step-by-step data flow per mode. d0 comes from the pitch actuation (`-k_m / kd_m` of the My row,
+all phases, see the README). Flights without throw and prober are 'launch' + 'spin' + 'waypoints';
+without a throw, samples below `--min-height` above the (resting) arming point are left out as
+ground contact.
 
 Phases come from the `fc_phase` blackbox field (`blackboxFcPhase()` in `blackbox.c`: throw,
 learner query and catapult state + 1, ARMED, POSITION/WAYPOINT/LEARNER_MODE, throw idle hold);
@@ -129,6 +136,8 @@ true values in `aero_id/sim_aero_id.py`. Checks:
 python3 support/companion/aero_id/selftest.py           # numpy only, also on the Pi
 python support/companion/aero_id/test_aero_id.py LOG.BFL --wind 0 3 0   # vs the reference code
 python support/companion/aero_id/sim_aero_id.py --winds "0,3,0;2,2,0"   # SIL end to end vs truth
+python support/companion/aero_id/sim_aero_id.py --winds "0,3,0" --sim-args="--hover-time 20"  # ground takeoff, spin, no prober
+python support/LogAnalysis/aeroIdAblation.py obj/aero_id_ablation   # table of the modes (sim_aero_id --tag MODE)
 ```
 
 `test_aero_id.py` needs a SIL log from `windSpinTailsitterSim.py --throw --learn --waypoints`.

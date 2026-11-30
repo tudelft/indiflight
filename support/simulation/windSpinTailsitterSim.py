@@ -67,7 +67,7 @@ if __name__=="__main__":
     parser.add_argument("--wind", required=False, nargs=3, type=float, default=[0., 3., 0.], metavar=("N", "E", "D"), help="Wind velocity in NED, m/s (where the air moves TO)")
     parser.add_argument("--spin-period", required=False, type=float, default=10., help="Seconds per revolution (rounded to steps of 100/n s, i.e. n key presses)")
     parser.add_argument("--spin-revs", required=False, type=float, default=1.5, help="Revolutions per spin direction")
-    parser.add_argument("--spin-dirs", required=False, choices=["pos", "neg", "both"], default="both", help="Yaw direction(s): pos, neg, or pos then neg")
+    parser.add_argument("--spin-dirs", required=False, choices=["pos", "neg", "both", "none"], default="both", help="Yaw direction(s): pos, neg, pos then neg, or none (no spin: hover for --hover-time, then the waypoints)")
     parser.add_argument("--hover-time", required=False, type=float, default=10., help="Seconds after launch before spinning")
     parser.add_argument("--waypoints", required=False, action="store_true", help="After the spin, stop it and fly the waypoint plan of pos_ctl.c (WAYPOINT_MODE)")
     parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
@@ -240,7 +240,7 @@ if __name__=="__main__":
     SPIN_KEY_RATE = 2.*np.pi/100. # rad/s per press of '3'/'2' (TT_SPIN_RATE_STEP*0.5)
     spin_presses = max(1, int(round(2.*np.pi/args.spin_period / SPIN_KEY_RATE)))
     spin_rate = spin_presses * SPIN_KEY_RATE
-    spin_dirs = {"pos": [+1], "neg": [-1], "both": [+1, -1]}[args.spin_dirs]
+    spin_dirs = {"pos": [+1], "neg": [-1], "both": [+1, -1], "none": []}[args.spin_dirs]
     spin_time = args.spin_revs * 2.*np.pi / spin_rate # per direction
     dt = 0.000125 # 8kHz
     t_spin = t_launch + args.hover_time
@@ -280,7 +280,7 @@ if __name__=="__main__":
                 for _ in range(spin_presses * abs(d - prev)):
                     sil.mockup.sendKeyboard('3' if d > prev else '2')
                 spin_phase = phase
-            if not stopped and phase >= len(spin_dirs):
+            if not stopped and spin_dirs and phase >= len(spin_dirs):
                 print(f"\nt={sim.t:.1f}s: spin done")
                 sil.mockup.sendKeyboard('4') # stop spin, the estimator holds its estimate
                 stopped = True
