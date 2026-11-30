@@ -27,6 +27,10 @@ from blackbox_packets import encode_packet, PAYLOAD_MAX, FLAG_HEADER, FLAG_FIRST
 sys.stdout.reconfigure(line_buffering=True)  # show each result as it happens, also under ctest
 CLI_TIMEOUT = float(os.environ.get("BBSTREAM_TIMEOUT", 120))  # s per run: a hanging decoder fails the test instead of blocking it
 
+# bytes/s fed into the pty: the real link, 2 Mbaud 8N1. Faster only tests the host: a decoder that cannot keep up
+# overflows the ring (a serial port has no backpressure), which a slow Pi did at 800 kB/s.
+PTY_RATE = float(os.environ.get("BBSTREAM_PTY_RATE", 250e3))
+
 
 def _watchdog(proc):
     """kill proc if it runs longer than CLI_TIMEOUT (returncode -9 afterwards)"""
@@ -156,7 +160,7 @@ def run_cli(stream, rng, use_pty=False, args=()):
                     time.sleep(0.7)
                     continue
                 os.write(master, c)
-                time.sleep(len(c) / 800e3)  # a serial port cannot be stopped: stay below the decoder's speed
+                time.sleep(len(c) / PTY_RATE)  # a serial port cannot be stopped: stay below the decoder's speed
             time.sleep(1.0)
             proc.send_signal(2)  # SIGINT: the reader stops at the end of a tty
         t = threading.Thread(target=feed, daemon=True)
