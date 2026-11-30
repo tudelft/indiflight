@@ -4,6 +4,9 @@
  * tailsitters (position_attitude_mapping = DF). The craft model is in the
  * position profile, per mass: position_df_phi (aero) and position_df_k (thrust
  * per omega^2 of each actuator, set by the learner).
+ * With ext_model_mode = APPLY and a model from the companion (flight/ext_model.c),
+ * PHI and K come from that model instead (rotors 0 and 1 are actuators 0 and 1),
+ * and the aero terms use the airspeed with its wind instead of the ground speed.
  *
  * Copyright 2023 Till Blaha (Delft University of Technology)
  * Copyright 2024 Robin Ferede (Delft University of Technology)
@@ -40,6 +43,7 @@
 #include "pg/pg_ids.h"
 #include "config/config.h"
 #include "flight/indi.h"
+#include "flight/ext_model.h"
 
 #ifdef USE_LOCAL_POSITION
 
@@ -208,6 +212,37 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     const float *PHIRows[3] = { posRuntime.df_phi[0], posRuntime.df_phi[1], posRuntime.df_phi[2] };
     const fp_vector_t AX = { .V.X = 0.f, .V.Y = 0.f, .V.Z = -1.f }; // thrust axis in the hover frame
     const float* K = posRuntime.df_k; // thrust per omega^2 per mass of each actuator
+
+    // airspeed for the aero terms: the ground speed, unless the companion's model gives the wind
+    fp_vector_t v_air_I = v_I;
+#ifdef USE_EXT_MODEL
+    // the companion's model replaces the profile's while it is applied
+    float PHIExt[3][3];
+    float KExt[POSITION_DF_MAX_ACT] = { 0 };
+    const extModel_t *ext = extModelApplied();
+    if (ext) {
+        // force block of Phi (rows/columns u, v, w) and the thrust constant, per kg as here
+        const float invMass = 1.f / ext->p[EXT_MODEL_P_MASS];
+        const float cxu = ext->p[EXT_MODEL_P_CXU] * invMass;
+        const float czu = ext->p[EXT_MODEL_P_CZU] * invMass;
+        const float cyv = ext->p[EXT_MODEL_P_CYV] * invMass;
+        const float czw = ext->p[EXT_MODEL_P_CZW] * invMass;
+        PHIExt[0][0] = cxu;  PHIExt[0][1] = 0.f;  PHIExt[0][2] = czu;
+        PHIExt[1][0] = 0.f;  PHIExt[1][1] = cyv;  PHIExt[1][2] = 0.f;
+        PHIExt[2][0] = czu;  PHIExt[2][1] = 0.f;  PHIExt[2][2] = czw;
+        for (int row = 0; row < 3; row++) PHIRows[row] = PHIExt[row];
+        // thrust along AX = -z: K = -Fz per omega^2 / m; the model's rotors 0, 1 are actuators 0, 1,
+        // the other actuators are no thrust sources
+        KExt[0] = -ext->p[EXT_MODEL_P_FZ_W2_0] * invMass;
+        KExt[1] = -ext->p[EXT_MODEL_P_FZ_W2_1] * invMass;
+        K = KExt;
+        if (ext->flags & EXT_MODEL_FLAG_WIND) {
+            v_air_I.V.X -= ext->p[EXT_MODEL_P_WIND_N];
+            v_air_I.V.Y -= ext->p[EXT_MODEL_P_WIND_E];
+            v_air_I.V.Z -= ext->p[EXT_MODEL_P_WIND_D];
+        }
+    }
+#endif
     const float* omega = indiRun.omega; // just use indiRun.omega
     const int n = MIN(indiRun.actNum, POSITION_DF_MAX_ACT);
 
@@ -234,7 +269,7 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     fp_vector_t a_I_bpf;
     fp_vector_t f_I_model;
     fp_vector_t f_I_lpf;
-    getSpfInertialPhi(&f_I_model, PHIRows, &AX, K, omega, n, &q, &v_I);
+    getSpfInertialPhi(&f_I_model, PHIRows, &AX, K, omega, n, &q, &v_air_I);
     for (int axis = 0; axis < 3; axis++) {
         a_I_bpf.A[axis] = biquadFilterApply(&dfAccelerationFilter[axis], a_I.A[axis]);
         f_I_lpf.A[axis] = biquadFilterApply(&dfModelSpfFilter[axis], f_I_model.A[axis]);
@@ -246,7 +281,7 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
 
     fp_quaternion_t q_r;
     float T_r;
-    if (spfDFT(&q_r, &T_r, Psi_r, &f_I_r, PHIRows, &AX, &v_I)) {
+    if (spfDFT(&q_r, &T_r, Psi_r, &f_I_r, PHIRows, &AX, &v_air_I)) {
         // sanity check, run getSpfInertialPhi again on inversion
         // fp_vector_t f_I_model_r;
         // getSpfInertialPhi(&f_I_model_r, PHIRows, &AX, K, omega, n, &q_r, &v_I);

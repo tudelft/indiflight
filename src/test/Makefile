@@ -110,6 +110,15 @@ blackbox_download_unittest_DEFINES := \
 		USE_HUFFMAN= \
 		USE_MSP_LOG_DOWNLOAD=
 
+ext_model_unittest_SRC := \
+		$(USER_DIR)/flight/ext_model.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
+ext_model_unittest_DEFINES := \
+		USE_EXT_MODEL=
+
 blackbox_encoding_unittest_SRC :=  \
 		$(USER_DIR)/blackbox/blackbox_encoding.c \
 		$(USER_DIR)/common/encoding.c \

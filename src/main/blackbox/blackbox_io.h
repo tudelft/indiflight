@@ -106,6 +106,9 @@ bool blackboxDeviceFlushForce(void);
 bool blackboxDeviceFlushForceComplete(void);
 
 bool blackboxDeviceOpen(void);
+#ifdef USE_EXT_MODEL
+int blackboxSerialRead(uint8_t *buf, int max);
+#endif
 void blackboxDeviceClose(void);
 
 void blackboxEraseAll(void);

@@ -63,6 +63,7 @@
 #include "flight/indi.h"
 #include "flight/ekf.h"
 #include "flight/throw.h"
+#include "flight/ext_model.h"
 #include "flight/nn_control.h"
 
 
@@ -480,6 +481,9 @@ task_attribute_t task_attributes[TASK_COUNT] = {
 //    [TASK_LOCAL_POSITION] = DEFINE_TASK("LOCAL_POSITION", NULL, NULL, taskLocalPosition, TASK_PERIOD_HZ(50), TASK_PRIORITY_MEDIUM),
     [TASK_POS_CTL] = DEFINE_TASK("POS_CTL", NULL, NULL, taskPosCtl, TASK_PERIOD_HZ(500), TASK_PRIORITY_MEDIUM),
 #endif
+#ifdef USE_EXT_MODEL
+    [TASK_EXT_MODEL] = DEFINE_TASK("EXT_MODEL", NULL, NULL, extModelUpdate, TASK_PERIOD_HZ(100), TASK_PRIORITY_LOW),
+#endif
 
 #ifdef USE_TELEMETRY_PI
     [TASK_KEYBOARD] = DEFINE_TASK("KEYBOARD", NULL, NULL, taskKeyboard, TASK_PERIOD_HZ(50), TASK_PRIORITY_MEDIUM),
@@ -649,6 +653,9 @@ void tasksInit(void)
     // todo! CHECK OTHER FLAGS for consistency
     setTaskEnabled(TASK_LOCAL_POSITION, true);
     setTaskEnabled(TASK_POS_CTL, true);
+#endif
+#ifdef USE_EXT_MODEL
+    setTaskEnabled(TASK_EXT_MODEL, true);
 #endif
 
 #ifdef USE_TELEMETRY_PI

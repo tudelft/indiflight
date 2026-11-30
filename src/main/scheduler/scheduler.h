@@ -152,6 +152,9 @@ typedef enum {
     TASK_LOCAL_POSITION,
     TASK_POS_CTL,
 #endif
+#ifdef USE_EXT_MODEL
+    TASK_EXT_MODEL,
+#endif
 #ifdef USE_EKF
     TASK_EKF,
 #endif

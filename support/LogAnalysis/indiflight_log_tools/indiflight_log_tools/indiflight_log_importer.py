@@ -725,6 +725,10 @@ class IndiflightLog(object):
                 # 3-5 learningQueryState+1, 6-8 catapultState+1, 9 armed,
                 # 10 POSITION_MODE, 11 WAYPOINT_MODE, 12 LEARNER_MODE, 13 idle hold
                 data[col] = data[col].astype(int)
+            elif col == 'ext_model_id' or col == 'ext_model_status':
+                # model uplink ack (flight/ext_model.c): fit id, extModelStatus_e
+                # (2 valid, 3 applied, >= 16 rejected)
+                data[col] = data[col].astype(int)
             elif col.startswith('ekf_acc_b'):
                 # ekf_acc_b[0..2]: mm/s^2 -> m/s^2
                 data[col] /= 1000.
