@@ -78,6 +78,7 @@ python -m aero_id --log LOG00001.BFL --wind-dir 0 1 0 --wind-speed 3     # wind 
 | `--refine` | 2 | levels of exact local grids from the buffer |
 | `--d0` | `auto` | or two angles in rad |
 | `--filter-hz` | 10 | low-pass of all signals |
+| `--uplink TTY`, `--uplink-updates` | off | send the final fit (and the updates) to the FC, see "Return path" in `../README.md` |
 
 **Phases** come from the `fc_phase` log field (`blackbox.c`, `blackboxFcPhase()`) and `tt_active`:
 
@@ -166,6 +167,6 @@ Run on 2026-11-29 with `sim_aero_id.py --winds "0,3,0;2,2,0;-3,0,0;0,-1.5,0" --j
 
 ## Not done yet
 
-- Sending the fit back to the flight controller. See "Return path" in `../README.md`.
+- Using the uplinked model well on the FC. Only the DF mapping (`position_attitude_mapping = DF`) uses it, and DF is untested. In one pair of SIL flights at 3 m/s, DF with the model spent 10 s below 1 m and touched the ground while hovering in the wind; DF without it got down to 0.56 m. A likely cause, not verified: DF takes only its attitude from the model, and its thrust from the acceleration setpoint (the model-based `T_r` is commented out).
 - Running on the Pi itself.
 - A real flight. The simulated craft has exactly the structure of this model; a real craft does not.

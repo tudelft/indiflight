@@ -90,27 +90,53 @@ freestream, in one fit with the structure of `tailsitterGlobalPhi.py`. It also e
 the onboard wind direction estimate. Flight phases come from the `fc_phase` log field. Deploy it with the same
 container as bbstream. See `aero_id/README.md`.
 
-## Return path to the FC (proposal, not implemented)
+## Return path to the FC: `ext_model` on the blackbox RX line
 
-Options for sending a fit (about 60 floats, every few seconds at most) back to the FC:
+aero_id can send its fit back to the FC. It uses the unused RX line of the blackbox UART, with the same `0xA5` packets as the log, so there is no new wire and no new UART.
+
+```sh
+./live.sh -d /dev/serial0 -b 2000000 -- --uplink /dev/serial0            # final fit only
+./live.sh -d /dev/serial0 -b 2000000 -- --uplink /dev/serial0 --uplink-updates   # also the updates
+```
+
+**FC side** (`src/main/flight/ext_model.c`):
+- **Build and settings.** Compiled with `USE_EXT_MODEL`, which needs `USE_BLACKBOX`. In packet mode (`blackbox_serial_packets = ON`), the blackbox port is opened `MODE_RXTX`, unless the port is shared.
+- **Parsing.** A task at 100 Hz (`TASK_EXT_MODEL`, low priority, never the inner loop) drains the RX buffer and parses.
+- **Wire format.** It is documented in `ext_model.h`:
+  - Packets carry flag `0x4000` in `len` and are at most 118 bytes, so they fit the 128-byte UART RX buffer.
+  - The payload is `'M' | version | layout | fit_id | chunk | nchunks | data`.
+  - Layout 1 is a 118-byte block in 2 chunks: 28 float32 values (phi, the 12 Phi coefficients, Ce_m and Ce_n, d0, the rotor force constants, mass, inertia and wind), flags and a CRC16.
+- **Checks.** Packet CRC, block CRC, version, layout and length, and finite values within bounds. For example, the Phi diagonal must be ≥ 0 and the thrust must point along −z. The first rejection reason is reported.
+- **Swap.** An accepted block goes into the other half of a double buffer, which then becomes the active one.
+- **`ext_model_mode`:**
+  - 0, off (default): the uplink is ignored.
+  - 1, shadow: models are validated and acked, but not used.
+  - 2, apply: `pos_att_df.c` (`position_attitude_mapping = DF`) uses the force block of Phi and the thrust constant, both per kg, and subtracts the wind from the velocity in its aero terms.
+- **When the model is used.** Only while armed, and never while the learner query, the catapult launch or the throw idle hold is running. It is dropped at disarm, and nothing is written to the parameter groups or the EEPROM.
+- **Ack.** The blackbox fields `ext_model_id` (the fit id handled last) and `ext_model_status` (0 none, 1 receiving, 2 valid, 3 applied, 16 CRC, 17 format, 18 range). Because the ack travels in the log, it is also recorded there. The header has `ext_model_mode`.
+
+**Companion side** (`aero_id/aero_id/uplink.py`, `--uplink TTY`):
+- It opens the tty write-only and leaves its settings alone, because bbstream_cli owns the port.
+- It sends one packet per 20 ms (`--uplink-interval-ms`), and resends a fit every 0.5 s until the ack appears in the stream. It stops when the fit is accepted or rejected, and gives up after 30 s.
+- A newer fit replaces an unacked one. A fit with NaN values is not sent. Ce terms that were not fitted are sent as 0.
+
+**Tests:**
+- `src/test/unit/ext_model_unittest.cc` covers:
+  - chunk order, junk bytes and corrupted packets;
+  - a bad block CRC, out-of-range values and NaN, the wrong layout;
+  - retransmission, replacement and disarm;
+  - a golden vector from the Python encoder.
+- `aero_id/selftest.py` checks that the encoder produces the same golden vector, and checks the pacing, resending, acks, rejections and replacement.
+- SIL: `windSpinTailsitterSim.py --set ext_model_mode=2 --ext-model fits.jsonl` sends a fit from aero_id's output into the MOCKUP, as the companion would (`extModelMockupRx`).
+  - In a 3 m/s flight the fit was applied 50 ms after the first packet, and the log shows the ack.
+  - Whether the model helps DF is still open. In one pair of DF flights, the one with the model sagged to the ground while hovering in the wind (see the aero_id README).
+
+Options that were considered:
 
 | option | verdict |
 |---|---|
-| **A. RX line of the blackbox UART**, the same `0xA5` packets in reverse | **recommended**: no new wire or UART, the Pi already has the packet code and a CRC16 |
-| B. a new pi-protocol message (`FUNCTION_TELEMETRY_PI`, already RXTX on `serial 0` in `DarkO_ThrowToHover.txt`) | only if that port goes to this Pi too: the Zero 2 W has one header UART, and the 2 Mbaud stream uses it. Its CRC8 is weak for 250 B |
-| C. MSP v2 (`0x40xx`) on a second FC UART, Pi soft-serial TX | workable at about 115200 TX; soft RX is unreliable, so the ack still goes via the log. Needs chunking (192 B inbuf) |
+| **A. RX line of the blackbox UART**, the same `0xA5` packets in reverse | **implemented**: no new wire or UART, the Pi already has the packet code and a CRC16 |
+| B. a new pi-protocol message (`FUNCTION_TELEMETRY_PI`) | only if that port goes to this Pi too: the Zero 2 W has one header UART, and the 2 Mbaud stream uses it |
+| C. MSP v2 on a second FC UART, Pi soft-serial TX | soft RX is unreliable, so the ack would still go via the log; needs chunking (192 B inbuf) |
 | D. MSP on the blackbox port | impossible while logging: `blackboxOpen()` releases MSP on a shared port |
 | E. MSP over USB VCP to the Pi's OTG port | works, but the cable and back-feeding are ugly on a small craft |
-
-Sketch of A:
-- **Port.** `blackbox_io.c` opens the port `MODE_RXTX` when packets are on (today `MODE_TX`).
-- **Parsing.** A new `flight/ext_model.c` drains and parses in a low-priority task, never in the inner loop.
-  - Uplink packets carry flag `0x4000` in `len`.
-  - The payload is `'M' | ver | layout_id u16 | fit_id u16 | chunk | nchunks | data`.
-  - The reassembled block is `nparams u16 | float[nparams] | flags u16 | crc16`, about 256 B in 2 chunks.
-- **Pacing.** The Pi sends at most one packet per 10 ms (`UART_RX_BUFFER_SIZE` is 128 by default) and retransmits until it sees the ack.
-- **Checks and swap.** The FC checks the block CRC, layout, `isfinite` and bounds against the profile, then swaps a double buffer (the scheduler is cooperative, so the swap is atomic).
-- **Use.** A setting: 0 off, 1 shadow (validate and ack only), 2 apply.
-  - The model is applied only outside the learner query, the prober, the catapult and the throw idle hold.
-  - It reverts at disarm. No PG or EEPROM writes in flight.
-- **Ack.** Two blackbox fields, `ext_model_id` and `ext_model_status`, so the ack also stays in the log.

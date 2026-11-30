@@ -73,6 +73,8 @@ if __name__=="__main__":
     parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
     parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6, or pp2.position_max_downwards_accel=1000 for position profile 2. Can be repeated")
     parser.add_argument("--summary-json", required=False, type=str, metavar="FILE", help="Write the analysis results (needs --analyse) as JSON")
+    parser.add_argument("--ext-model", required=False, type=str, metavar="FITS.jsonl", help="Send the last fit of this aero_id output to the FC as the companion would (uplink on the blackbox RX, flight/ext_model.c; sil only). Set ext_model_mode with --set")
+    parser.add_argument("--ext-model-at", required=False, type=float, default=None, metavar="S", help="Sim time to start sending the --ext-model fit (default: when the waypoints start)")
     parser.add_argument("--analyse", required=False, action="store_true", help="Decode the log afterwards and print the wind estimate (needs indiflight_log_tools, sil only)")
     args = parser.parse_args()
 
@@ -260,6 +262,27 @@ if __name__=="__main__":
     stopped = False
     w = np.asarray(args.wind)
     wind_from = np.degrees(np.arctan2(-w[1], -w[0])) % 360.
+
+    # uplink of a model, as aero_id --uplink would do it: paced packets, resent until the FC acks
+    ext = None
+    if args.ext_model and sil is not None:
+        import ctypes as ct
+        import json
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "companion", "aero_id"))
+        from aero_id import uplink as UL
+        with open(args.ext_model) as f:
+            rec = [json.loads(line) for line in f if line.strip()][-1]
+        fit_id = 1000
+        packets = UL.block_packets(UL.encode_block(UL.params_from_result(UL.result_from_json(rec)),
+                                                   UL.FLAG_WIND | UL.FLAG_FINAL), fit_id)
+        lib = sil.mockup.lib
+        lib.extModelMockupRx.argtypes = [ct.c_char_p, ct.c_int]
+        lib.extModelId.restype = ct.c_uint16
+        lib.extModelStatus.restype = ct.c_int
+        ext = dict(fit_id=fit_id, packets=packets, at=args.ext_model_at if args.ext_model_at is not None else t_waypoints,
+                   next_t=None, k=0, sends=0, ack_t=None, status=None, last=(None, None), events=[])
+        print(f"ext model: fit {fit_id} ({rec.get('kind')} at t = {rec.get('t', 0):.1f} s of {args.ext_model}), "
+              f"{len(packets)} packets, sent from t = {ext['at']:.1f} s")
     print(f"Wind {w} m/s, from {wind_from:.1f} deg; spin {2.*np.pi/spin_rate:.1f} s/rev, {args.spin_revs} revs per direction {spin_dirs}")
     for i in tqdm(range(int(T / dt)), target_looptime=dt_rt):
         if args.learn and sim.t > 3.0:
@@ -284,6 +307,26 @@ if __name__=="__main__":
                 print(f"\nt={sim.t:.1f}s: spin done")
                 sil.mockup.sendKeyboard('4') # stop spin, the estimator holds its estimate
                 stopped = True
+
+        if ext is not None and sim.t >= ext["at"] and i % 80 == 0:  # every 10 ms
+            ack = (int(lib.extModelId()), int(lib.extModelStatus()))
+            if ack != ext["last"]:
+                ext["events"].append((round(sim.t, 3), ack[0], ack[1]))
+                print(f"\nt={sim.t:.2f}s: ext model ack: id {ack[0]}, status {UL.STATUS.get(ack[1], ack[1])}")
+                ext["last"] = ack
+            if ext["ack_t"] is None and ack[0] == ext["fit_id"] and (ack[1] in UL.STATUS_ACCEPTED or ack[1] >= 16):
+                ext["ack_t"], ext["status"] = sim.t, ack[1]
+            if ext["ack_t"] is None:
+                if ext["k"] < len(ext["packets"]):
+                    if i % 160 == 0:  # one packet per 20 ms
+                        pkt = ext["packets"][ext["k"]]
+                        lib.extModelMockupRx(pkt, len(pkt))
+                        ext["k"] += 1
+                elif ext["next_t"] is None:
+                    ext["next_t"] = sim.t + 0.5  # resend after 0.5 s without an ack
+                    ext["sends"] += 1
+                elif sim.t >= ext["next_t"]:
+                    ext["k"], ext["next_t"] = 0, None
 
         if args.waypoints and sil is not None:
             if not waypoints_on and sim.t > t_waypoints:
@@ -377,6 +420,13 @@ if __name__=="__main__":
             last = t_end > t_end[-1] - 5.
             print(f"last 5 s: horizontal distance to the active waypoint {hdist[last].mean():.2f} m (tolerance 0.5), height error {np.abs((sp - ps)[last, 2]).mean():.2f} m")
             print(f"height error over the whole flight: max {np.abs((sp - ps)[:, 2]).max():.2f} m, rms {np.sqrt(np.mean((sp - ps)[:, 2]**2)):.2f} m")
+
+    if ext is not None:
+        summary.update(ext_model_fit_id=ext["fit_id"], ext_model_status=ext["status"], ext_model_sends=ext["sends"] + 1,
+                       ext_model_ack_s=None if ext["ack_t"] is None else round(ext["ack_t"] - ext["at"], 3),
+                       ext_model_events=ext["events"])
+        print(f"ext model: {'acked' if ext['ack_t'] else 'NOT acked'}, status {ext['status']}, "
+              f"{summary['ext_model_ack_s']} s after the first packet")
 
     if args.summary_json:
         import json

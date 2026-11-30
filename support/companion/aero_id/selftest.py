@@ -212,9 +212,55 @@ def test_live_path():
               "including the Python start)")
 
 
+GOLDEN = ("a50070404d010100341200021c00c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
+          "4051593a6273443a5197d6396fd8363b6f12833a6f1203baec51b8be9a9919be24396c3424396c34a2e7bbb5a2e7bbb54e6210"
+          "3fb9c2bb3b7cf2b03a24eeb13b00005c6f",
+          "a50116404d01010034120102000000004040000000000300a95a2896")
+
+
+def test_uplink():
+    from types import SimpleNamespace
+    from aero_id import uplink as UL
+    # the same model and bytes as GoldenVectorFromThePythonEncoder in src/test/unit/ext_model_unittest.cc
+    vals = [0.33, 0.3106, 0.04148, 0.03603, 0.04465, -1.613e-4, 1.355e-3, -3.538e-3, 1.951e-4, 8.29e-4, 7.494e-4,
+            4.093e-4, 2.79e-3, 1e-3, -5e-4, -0.36, -0.15, 2.2e-7, 2.2e-7, -1.4e-6, -1.4e-6, 0.564, 5.73e-3, 1.35e-3,
+            5.43e-3, 0., 3., 0.]
+    pk = UL.block_packets(UL.encode_block(dict(zip(UL.PARAMS, vals)), flags=3), 0x1234, 0)
+    check("uplink: encoder == golden vector of the FC unit test", [p.hex() for p in pk] == list(GOLDEN),
+          f"{len(pk)} packets of {[len(p) for p in pk]} bytes")
+    check("uplink: packets fit the FC's 128 byte UART RX buffer", max(len(p) for p in pk) <= 118)
+
+    # sender: paced, resent until the ack, newest fit wins, rejections end the resending
+    res = SimpleNamespace(theta_aero=np.array(vals[1:15]), phi=0.33, d0=(-0.36, -0.15),
+                          act_names=["Fx_w2_0", "Fx_w2_1", "Fz_w2_0", "Fz_w2_1"], theta_act=np.array(vals[17:21]),
+                          mass=0.564, inertia=(5.73e-3, 1.35e-3, 5.43e-3), wind=[0., 3., 0.])
+    sent = []
+    up = UL.Uplink(lambda b: sent.append((time.monotonic(), bytes(b))), interval_s=0.01, retry_s=0.1, log=lambda *a: None)
+    fid = up.send(res)
+    time.sleep(0.35)
+    n_before = len(sent)
+    up.observe([fid], [3])  # applied
+    time.sleep(0.25)
+    gaps = np.diff([t for t, _ in sent])
+    check("uplink: resent until the ack, then quiet", n_before >= 4 and len(sent) == n_before and up.pending is None,
+          f"{n_before // 2} transmissions before the ack, {len(sent) - n_before} packets after")
+    check("uplink: paced", gaps.min() >= 0.009, f"smallest gap {1e3 * gaps.min():.1f} ms")
+    f2 = up.send(res)
+    f3 = up.send(res)
+    up.observe([f3], [18])  # rejected: out of range
+    time.sleep(0.05)
+    check("uplink: newer fit replaces, a rejection ends the resending",
+          up.pending is None and (f2, "replaced") in up.history and (f3, "rejected: out of range") in up.history,
+          str(up.history))
+    bad = SimpleNamespace(**{**res.__dict__, "theta_act": np.array([np.nan, 0., -1e-6, -1e-6])})
+    check("uplink: a fit with NaN is not sent", up.send(bad) is None)
+    up.close()
+
+
 if __name__ == "__main__":
     print(f"numpy {np.__version__}, python {sys.version.split()[0]}")
     test_joint_synthetic()
     test_live_path()
+    test_uplink()
     print("\nFAILED: " + ", ".join(fails) if fails else "\nall checks passed")
     sys.exit(1 if fails else 0)

@@ -83,6 +83,8 @@ def needed_columns():
         "tt_active": (["tt_active"], False),
         "wind_dir": (["wind_dir"], False),      # onboard wind estimator: from, 0.1 deg
         "wind_state": (["wind_state"], False),
+        "ext_model_id": (["ext_model_id"], False),          # ack of the uplink (flight/ext_model.c)
+        "ext_model_status": (["ext_model_status"], False),
     }
     return cols
 

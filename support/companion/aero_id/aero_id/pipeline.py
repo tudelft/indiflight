@@ -257,8 +257,9 @@ def _step(grid):
 
 class Pipeline:
     def __init__(self, est, units, filter_hz=10., fs=None, warmup_s=0.5, gap_s=0.05, update_every_s=None,
-                 tracker=None, on_result=None, log=print):
+                 tracker=None, on_result=None, uplink=None, log=print):
         self.est = est
+        self.uplink = uplink  # uplink.Uplink: gets the FC's acks from the stream
         self.units = units
         self.filter_hz = filter_hz
         self.fs = fs
@@ -309,6 +310,9 @@ class Pipeline:
             return
         if not self.checked:
             self._check_columns(block)
+        if self.uplink is not None:
+            self.uplink.observe(block[:, self.slices['ext_model_id']][:, 0],
+                                block[:, self.slices['ext_model_status']][:, 0])
         t = self._col(block, "time")[:, 0]
         # a new log (bbstream: time restarts after re-arming) -> new statistics
         if self.t_prev is not None and t[0] < self.t_prev - 1.:
