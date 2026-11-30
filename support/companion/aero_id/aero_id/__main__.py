@@ -48,7 +48,6 @@ def main(argv=None):
 
     g = p.add_argument_group("phases (" + ", ".join(PHASES) + ", or 'all')")
     g.add_argument("--phases", default="launch,probing,recovery,spin,waypoints", help="Phases used by the fit")
-    g.add_argument("--update-every", type=float, default=None, metavar="S", help="Also fit every S seconds during the waypoints")
     g.add_argument("--warmup", type=float, default=0.5, help="Seconds skipped after the start and after a gap (filter settles)")
     g.add_argument("--min-height", type=float, default=0.3, metavar="M",
                    help="Without a throw: leave out samples less than this above the arming point (on the ground; "
@@ -121,7 +120,7 @@ def main(argv=None):
 
     def make(units):
         est = Estimator(cfg, mode=mode, wind_dir=args.wind_dir, wind=args.wind, refine=args.refine, log=logger)
-        return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup, update_every_s=args.update_every,
+        return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup,
                         tracker=tracker, on_result=on_result, log=logger)
 
     #%% understand header and units

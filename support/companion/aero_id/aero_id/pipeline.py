@@ -38,9 +38,9 @@ class Estimator:
 
     onboard  The wind direction from `wind_dir` (N, E, D, where the air moves to), else the onboard
              estimate in the stream, taken when the waypoints start (the direction the firmware turned
-             the plan to; the latest valid one if a fit comes earlier). It is never changed. The
-             statistics are accumulated live along it (samples before it is known are buffered and added
-             once), so fits are cheap. Wind speed and phi: grid, parabola, statistics interpolated there;
+             the plan to; the latest valid one if the fit comes without waypoints). It is never changed.
+             The statistics are accumulated live along it (samples before it is known are buffered and
+             added once), so the fit is cheap and no samples are kept. Wind speed and phi: grid, parabola, statistics interpolated there;
              no refinement (that would need the samples again).
     global   After the data collection: wind direction searched globally (every 30 deg, then parabola
              steps) and wind speed (grid, refined) on all fit phases, from the sample buffer.
@@ -222,7 +222,7 @@ class Estimator:
     def _fit_phases(self):
         return [p for p in PHASES if p in self.cfg.phases and self.count[PHASES.index(p)]]
 
-    def solve(self, final=True):
+    def solve(self):
         """Fit with what has come in so far."""
         if self.mode == "onboard":
             if self.locked is None:
@@ -288,7 +288,7 @@ def _step(grid):
 
 
 class Pipeline:
-    def __init__(self, est, units, filter_hz=10., fs=None, warmup_s=0.5, gap_s=0.05, update_every_s=None,
+    def __init__(self, est, units, filter_hz=10., fs=None, warmup_s=0.5, gap_s=0.05,
                  tracker=None, on_result=None, log=print):
         self.est = est
         self.units = units
@@ -296,7 +296,6 @@ class Pipeline:
         self.fs = fs
         self.warmup_s = warmup_s
         self.gap_s = gap_s
-        self.update_every_s = update_every_s
         self.tracker = tracker or PhaseTracker()
         self.on_result = on_result or (lambda kind, t, res, ms: None)
         self.log = log
@@ -317,7 +316,6 @@ class Pipeline:
         self.t_prev = None
         self.t_warm = None
         self.final_done = False
-        self.last_update_t = None
         self.t_last = None
         self.checked = False
         self.rows = 0
@@ -403,20 +401,13 @@ class Pipeline:
         self.rows += n
         self.t_last = t[-1]
 
-        if self.update_every_s and not self.final_done and labels[-1] == PHASES.index("waypoints"):
-            if self.last_update_t is None:
-                self.last_update_t = t[-1]
-            elif t[-1] - self.last_update_t >= self.update_every_s:
-                self._emit("update", t[-1])
-                self.last_update_t = t[-1]
-
-    def solve(self, final=True):
+    def solve(self):
         t0 = time.perf_counter()
-        res = self.est.solve(final=final)
+        res = self.est.solve()
         return res, (time.perf_counter() - t0) * 1e3
 
     def _emit(self, kind, t):
-        res, ms = self.solve(final=kind != "update")
+        res, ms = self.solve()
         if res is None:
             self.log(f"[{kind}] t = {t:.2f} s: too few samples to fit")
             return

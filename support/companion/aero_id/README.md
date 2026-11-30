@@ -59,13 +59,12 @@ The same steps 1 to 3 run in every mode. Steps 4 and 5 depend on the wind mode (
 ### 3. Phases, selection and the trigger
 
 1. **Labels.** Each sample gets a phase from `fc_phase` and `tt_active` (`phases.PhaseTracker`, see "Phases" below), or is left out (disarmed, idle hold before the throw, motors off, on the ground, warmup).
-2. **Final fit** at the falling edge of WAYPOINT_MODE; if there is none, at disarm or at the end of the stream.
-3. **Updates.** With `--update-every S`, also every S seconds during the waypoints.
+2. **One fit**, at the falling edge of WAYPOINT_MODE; if there is none, at disarm or at the end of the stream.
 
 ### 4. Pre-computing, during the flight
 
 - **`onboard`:**
-  1. Until the wind direction is known, the labelled samples go into the buffer. With `--wind-dir` it is known from the start. Otherwise it is the latest valid onboard estimate (`wind_dir`, `wind_state`) when the first waypoints sample arrives, or at a fit before that.
+  1. Until the wind direction is known, the labelled samples go into the buffer. With `--wind-dir` it is known from the start. Otherwise it is the latest valid onboard estimate (`wind_dir`, `wind_state`) when the first waypoints sample arrives, or at the fit if the waypoints never started.
   2. At that moment, the Gram matrices are computed from the buffer once for every grid point (`--wind-speeds` × `--phi-grid`, 17 × 5 = 85 points), per output row and per phase (`model.Statistics`), and the buffer is dropped.
   3. From then on, every block is added to these Gram matrices as it arrives.
 - **`global`, `spin`, `fixed`:** the labelled, filtered samples are appended to the buffer (float32, about 50 kB per second of flight). Nothing else is computed.
@@ -106,12 +105,12 @@ bbstream_cli -d /dev/serial0 -b 2000000 -o /dev/stdout -H params.csv \
 # PC: replay a log (needs indiflight_log_tools); run from this directory or put it on PYTHONPATH
 python -m aero_id --log LOG00001.BFL                        # --wind-mode global
 python -m aero_id --log LOG00001.BFL --wind-mode spin
-python -m aero_id --log LOG00001.BFL --wind-mode onboard --update-every 20
+python -m aero_id --log LOG00001.BFL --wind-mode onboard
 python -m aero_id --log LOG00001.BFL --wind 0 3               # wind fixed (tests; 0 0 indoors)
 python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc_phase: crop by hand
 ```
 
-- **Header values.** `acc_1G`, `blackbox_high_resolution` and `motorOutput` are not in the CSV. When streaming, they come from the CSV that `bbstream_cli -H` writes (`--params`, rewritten for every header). With `--log` they come from the log's own header. Without either, give `--acc-1g` and `--high-res`.
+- **Header values.** `acc_1G`, `blackbox_high_resolution`, `motorOutput` and `acc_lpf_hz` are not in the CSV. When streaming, they come from the CSV that `bbstream_cli -H` writes (`--params`, rewritten for every header). With `--log` they come from the log's own header. Without either, give `--acc-1g`, `--high-res` and `--acc-lpf-hz`.
 - **Output.** Every fit is one JSON line. It holds:
   - the parameters with names and std, Phi, phi and d0;
   - the wind speed and direction, where they came from, and the onboard estimate for comparison;
@@ -120,7 +119,6 @@ python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc
   The summary on stderr prints the lift terms Cxu (Phi 0,0) and Czu (Phi 2,0) first.
 - **When it fits.**
   - The final fit runs at the falling edge of WAYPOINT_MODE (the `fc_phase` flag): the plan is finished, so the firmware switched the mode off and holds the last waypoint in position mode (`updateWaypointMode()`), or the pilot switched it off earlier (position mode arrests the motion). The pilot then turns the switch off; the mode stays off until the switch is cycled.
-  - Before that, it fits every `--update-every` s during the waypoints. Cheap in `onboard`; in the other modes every update is a full fit from the buffer.
   - Without a trigger, it fits at disarm or at the end of the stream.
 
 | option | default | |
@@ -182,7 +180,7 @@ Measured on a PC, with the SIL flights above (70 to 110 s at 250 Hz), through `b
   - On synthetic samples made with the model (regressors written out independently), `global` recovers the wind direction and speed, phi, d0 and Phi; with the exact wind also the actuation. (Noise free, the cost near the optimum is cancellation noise of the Gram matrices, so the joint grid stops at phi 0.324 instead of 0.330, which moves weakly excited servo rate terms by up to 15 %.)
   - `spin` finds the wind from the spin half; `onboard` keeps an onboard estimate 6° off as it is; `--wind-dir` and `--wind` fix what they say.
   - The ground check and the final-fit trigger, on synthetic phase sequences.
-  - A synthetic flight goes as CSV through the CLI (`--wind-mode onboard`, direction from the stream) and must produce updates and a final fit.
+  - A synthetic flight goes as CSV through the CLI (`--wind-mode onboard`, direction from the stream) and must produce exactly one final fit.
 - **`test_aero_id.py LOG.BFL --wind 0 3 0`**, on a PC. It needs scipy, `support/LogAnalysis` and indiflight_log_tools, and checks:
   - the filter against scipy `sosfilt` and `Signal.dot()`;
   - the fit at one grid point against a dense weighted lstsq over all samples, with `aero_fit`'s aero regressors;

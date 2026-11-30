@@ -114,7 +114,7 @@ def one(wind, args, bbstream):
     packetise(log, pkt)
     extra = args.aero_id_args + (["--wind", str(wind[0]), str(wind[1])] if args.true_wind else [])
     fit, recs, dt, rc = run_aero_id(pkt, wd, bbstream, extra, args.tag)
-    return dict(wind=wind, wd=wd, log=log, fit=fit, updates=recs, aero_id_s=dt, fly_s=t_fly, rc=rc)
+    return dict(wind=wind, wd=wd, log=log, fit=fit, aero_id_s=dt, fly_s=t_fly, rc=rc)
 
 
 def rel(a, b):
@@ -151,12 +151,6 @@ def report(r, tol):
         t = TRUE_PHI_MATRIX[i, j]
         line = f"  {n:5s} {t:+11.4e} {a[n]:+11.4e} {rel(a[n], t):+7.1f}"
         print(line + ("   <- lift" if n in ("Cxu", "Czu") else ""))
-    ups = [u for u in r["updates"] if u["kind"] == "update"]
-    if ups:
-        print("  during the waypoints: " + ", ".join(
-            f"t {u['t']:.0f} s Cxu {rel(u['aero']['Cxu'], TRUE_PHI_MATRIX[0, 0]):+.1f}% Czu "
-            f"{rel(u['aero']['Czu'], TRUE_PHI_MATRIX[0, 2]):+.1f}% Vw "
-            f"{u['wind_speed'] if u['wind_speed'] is None else round(u['wind_speed'], 2)}" for u in ups))
     ok = (abs(rel(a["Cxu"], TRUE_PHI_MATRIX[0, 0])) < tol and abs(rel(a["Czu"], TRUE_PHI_MATRIX[0, 2])) < tol
           and f["wind_speed"] is not None and abs(f["wind_speed"] - speed) < 0.05 * max(speed, 1.) + 0.1)
     print(f"  {'PASS' if ok else 'FAIL'}: Cxu and Czu within {tol:g} %, wind speed within 5 % + 0.1 m/s")
@@ -177,7 +171,7 @@ def main():
     p.add_argument("--waypoint-time", type=float, default=180.)
     p.add_argument("--refly", action="store_true", help="Fly again even if the run directory has a log")
     p.add_argument("--bbstream", help="bbstream_cli (default: ../bbstream/obj or ../bbstream/build)")
-    p.add_argument("--aero-id-args", default="--update-every 20", help="Extra aero_id arguments (one string)")
+    p.add_argument("--aero-id-args", default="", help="Extra aero_id arguments (one string)")
     p.add_argument("--tag", default="", help="Write fits_TAG.jsonl and aero_id_TAG.txt (several aero_id modes on one log)")
     p.add_argument("--true-wind", action="store_true", help="Give aero_id the simulated wind (--wind N E, mode 4)")
     p.add_argument("--tol", type=float, default=5., help="Pass if Cxu and Czu are within this many percent")

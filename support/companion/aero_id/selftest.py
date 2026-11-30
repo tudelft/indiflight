@@ -231,12 +231,12 @@ def test_live_path():
         t0 = time.perf_counter()
         with open(csv) as f:
             p = subprocess.run([sys.executable, "-m", "aero_id", "--csv", "-", "--out", out, "--quiet",
-                                "--update-every", "10", "--wind-mode", "onboard"], stdin=f, env=env, capture_output=True, text=True, timeout=600)
+                                "--wind-mode", "onboard"], stdin=f, env=env, capture_output=True, text=True, timeout=600)
         dt = time.perf_counter() - t0
         recs = [json.loads(line) for line in open(out)] if os.path.exists(out) else []
         kinds = [r["kind"] for r in recs]
         check("live path: runs", p.returncode == 0, p.stderr.strip()[-500:] if p.returncode else "")
-        check("live path: updates during the waypoints, then the final fit", "final" in kinds and "update" in kinds,
+        check("live path: one final fit at the end of the waypoints", kinds == ["final"],
               ", ".join(kinds))
         if recs:
             r = recs[-1]
