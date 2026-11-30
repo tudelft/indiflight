@@ -52,7 +52,7 @@ static void on_sigint(int s) { (void) s; stop = 1; }
 typedef struct {
     FILE *f;
     FILE *bfl;  // -r: the log as received
-    const char *params_path;  // -H: header values as name,value lines
+    const char *params_path;  // -H: header values as in blackbox_decode --save-headers
     bbs_t *b;
     char **names;  // columns of the header line last written
     size_t n_names;
@@ -73,7 +73,7 @@ static void bfl_on_log_bytes(void *user, const uint8_t *data, size_t len)
     if (c->bfl) fwrite(data, 1, len, c->bfl);
 }
 
-/* -H: the header's 'H name:value' lines as a CSV (name,value; a value with a comma or quote is quoted), rewritten
+/* -H: the header's 'H name:value' lines as a CSV (fieldname, fieldvalue; values quoted: the format of blackbox_decode --save-headers), rewritten
  * for every header. Written to a temporary file and renamed, so a reader never sees half of it. */
 static void params_on_header(void *user, const uint8_t *hdr, size_t len)
 {
@@ -83,7 +83,7 @@ static void params_on_header(void *user, const uint8_t *hdr, size_t len)
     snprintf(tmp, sizeof(tmp), "%s.tmp", c->params_path);
     FILE *f = fopen(tmp, "w");
     if (!f) { perror(tmp); return; }
-    fputs("name,value\n", f);
+    fputs("fieldname, fieldvalue\n", f);  // as blackbox_decode --save-headers
     const char *p = (const char *) hdr, *end = p + len;
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t) (end - p));
@@ -96,13 +96,9 @@ static void params_on_header(void *user, const uint8_t *hdr, size_t len)
                 const char *v = colon + 1;
                 size_t vn = (size_t) (le - v);
                 if (vn && v[vn - 1] == '\r') vn--;
-                if (memchr(v, ',', vn) || memchr(v, '"', vn)) {
-                    fputc('"', f);
-                    for (size_t i = 0; i < vn; i++) { if (v[i] == '"') fputc('"', f); fputc(v[i], f); }
-                    fputc('"', f);
-                } else {
-                    fwrite(v, 1, vn, f);
-                }
+                fputc('"', f);  // always quoted, like blackbox_decode
+                for (size_t i = 0; i < vn; i++) { if (v[i] == '"') fputc('"', f); fputc(v[i], f); }
+                fputc('"', f);
                 fputc('\n', f);
             }
         }
@@ -272,7 +268,7 @@ static void usage(const char *a0)
         "usage: %s (-d tty | -f file|-) [-b baud] [-o out.csv] [-r out.BFL] [-H params.csv] [-n decode_bytes] [-g header_gap_ms]\n"
         "       [-p rt_prio] [-c reader_cpu] [-L] [-v]\n"
         "  -r  also write the log as received (a .BFL for blackbox_decode / the log tools)\n"
-        "  -H  write the header values (name,value per line) to a CSV, rewritten for every new header\n"
+        "  -H  write the header values (as blackbox_decode --save-headers) to a CSV, rewritten for every new header\n"
         "  -L  do not set ASYNC_LOW_LATENCY on the serial port\n", a0);
 }
 

@@ -37,7 +37,7 @@ deploy (needs only `python3`; each run is killed after 120 s, `BBSTREAM_TIMEOUT`
 cd ~/bbstream/build-aarch64-linux-gnu && python3 test_bbstream.py     # or: make test (ctest), natively
 ```
 
-`-H params.csv` writes the header values (`name,value` per line, values with commas quoted) as soon as a header is complete, and again for every new header (written to `params.csv.tmp`, then renamed). Header copies identical to the current header do not rewrite it.
+`-H params.csv` writes the header values (same format as `blackbox_decode --save-headers`) as soon as a header is complete, and again for every new header (written to `params.csv.tmp`, then renamed). Header copies identical to the current header do not rewrite it.
 
 `-r out.BFL` writes the log as it came over the link, for `blackbox_decode` or the log tools: the data payload in
 order, plus the repeated header where the log's own one was missing (late start, damaged header). A clean stream

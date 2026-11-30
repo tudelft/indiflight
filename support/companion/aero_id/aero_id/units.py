@@ -35,7 +35,7 @@ def parse_header(data):
 
 
 def read_params_csv(path):
-    """bbstream_cli -H: 'name,value' lines (values with commas are quoted) -> {name: value string}."""
+    """bbstream_cli -H: the format of blackbox_decode --save-headers (also bbstream_cli -H): 'fieldname, fieldvalue', then name,"value" lines -> {name: value string}."""
     import csv
     with open(path, newline="", encoding="latin-1") as f:
         rows = list(csv.reader(f))
