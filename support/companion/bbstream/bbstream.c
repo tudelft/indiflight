@@ -406,6 +406,7 @@ static void payload_byte(bbs_t *b, uint8_t c)
             b->hdr_done = true;
             b->marker_match = 0;
             register_log(b);
+            if (b->cfg.on_header) b->cfg.on_header(b->cfg.user, b->hdr, b->hdr_len);
         } else {
             if (b->hdr_len >= HDR_MAX) { b->hdr_len = 0; b->at_line_start = true; return; }
             b->hdr[b->hdr_len++] = c;
@@ -486,6 +487,7 @@ static void header_copy_complete(bbs_t *b)
     b->slow_n = 0;
     b->st.header_installs++;
     register_log(b);
+    if (b->cfg.on_header) b->cfg.on_header(b->cfg.user, b->hdr, b->hdr_len);
 }
 
 static void handle_header_packet(bbs_t *b, uint8_t seq, unsigned flags, const uint8_t *p, size_t n)

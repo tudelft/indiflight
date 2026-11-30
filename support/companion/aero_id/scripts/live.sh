@@ -30,5 +30,5 @@ done
 mkdir -p "$OUT"
 STAMP=$(date +%Y%m%d_%H%M%S)
 echo "bbstream: $BBS on $DEV at $BAUD baud, output in $OUT/$STAMP.*" >&2
-"$BBS" -d "$DEV" -b "$BAUD" -o /dev/stdout -r "$OUT/$STAMP.BFL" \
-    | "$HERE/aero_id.sh" --csv - --header "$OUT/$STAMP.BFL" --out "$OUT/$STAMP.fits.jsonl" "$@"
+"$BBS" -d "$DEV" -b "$BAUD" -o /dev/stdout -r "$OUT/$STAMP.BFL" -H "$OUT/$STAMP.params.csv" \
+    | "$HERE/aero_id.sh" --csv - --params "$OUT/$STAMP.params.csv" --out "$OUT/$STAMP.fits.jsonl" "$@"

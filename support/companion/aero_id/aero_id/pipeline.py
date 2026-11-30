@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import units as U
+from . import units as Units
 from .filters import FilterBank
 from .model import Statistics, wind_dir_from_deg
 from .phases import PHASES, PhaseTracker
@@ -269,7 +269,7 @@ class Pipeline:
         self.on_result = on_result or (lambda kind, t, res, ms: None)
         self.log = log
 
-        groups = U.needed_columns()
+        groups = Units.needed_columns()
         self.names = []
         self.slices = {}
         for g, (cols, _) in groups.items():
@@ -302,7 +302,7 @@ class Pipeline:
         self.checked = True
 
     def _col(self, block, g):
-        return U.to_si(g, block[:, self.slices[g]], self.units)
+        return Units.to_si(g, block[:, self.slices[g]], self.units)
 
     def feed(self, block):
         if len(block) == 0:

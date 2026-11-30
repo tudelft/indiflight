@@ -2,8 +2,8 @@
 
 bbstream rows hold the same values as blackbox_decode's CSV (default units), so the conversions are
 those of indiflight_log_importer.py. Three of them need header values (acc_1G,
-blackbox_high_resolution, motorOutput), which the CSV does not carry: they come from a .BFL header
-(bbstream_cli -r, or any log with the same configuration) or from the command line.
+blackbox_high_resolution, motorOutput), which the CSV does not carry: they come from the log header
+(bbstream_cli -H, or the .BFL being replayed) or from the command line.
 """
 
 import numpy as np
@@ -34,9 +34,12 @@ def parse_header(data):
     return params
 
 
-def read_header_file(path, max_bytes=256 * 1024):
-    with open(path, "rb") as f:
-        return parse_header(f.read(max_bytes))
+def read_params_csv(path):
+    """bbstream_cli -H: 'name,value' lines (values with commas are quoted) -> {name: value string}."""
+    import csv
+    with open(path, newline="", encoding="latin-1") as f:
+        rows = list(csv.reader(f))
+    return {r[0]: r[1] for r in rows[1:] if len(r) >= 2}
 
 
 class Units:

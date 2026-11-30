@@ -43,6 +43,9 @@ typedef struct {
     // payload in order, with a header copy inserted where one was used because the log's own header was missing
     // or damaged. Lost packets are gaps in it, as in a damaged flash log.
     void (*on_log_bytes)(void *user, const uint8_t *data, size_t len);
+    // optional: a log header is complete (one in the data channel, or a header copy that is used). `hdr` holds
+    // the 'H name:value' lines. Copies identical to the current header do not call it.
+    void (*on_header)(void *user, const uint8_t *hdr, size_t len);
 } bbs_config_t;
 
 typedef struct {

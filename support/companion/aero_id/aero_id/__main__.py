@@ -4,8 +4,8 @@ The model has the structure of tailsitterGlobalPhi.py. The wind speed is estimat
 direction from the onboard estimator (or --wind-dir), and the direction is refined around it.
 
 On the companion:
-  bbstream_cli -d /dev/serial0 -b 2000000 -o /dev/stdout -r flight.BFL \\
-      | python3 -m aero_id --csv - --header flight.BFL --out fits.jsonl
+  bbstream_cli -d /dev/serial0 -b 2000000 -o /dev/stdout -H params.csv \\
+      | python3 -m aero_id --csv - --params params.csv --out fits.jsonl
 
 Replay a log on a PC (needs indiflight_log_tools):
   python -m aero_id --log LOG00001.BFL
@@ -18,7 +18,7 @@ import resource
 import sys
 import time
 
-from . import units as U
+from . import units as Units
 from .model import FitConfig, parse_grid
 from .phases import PHASES, PhaseTracker, parse_phase_list
 from .pipeline import Estimator, Pipeline
@@ -28,17 +28,17 @@ from .source import BflSource, CsvSource
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m aero_id", description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    src = p.add_argument_group("input")
-    g = src.add_mutually_exclusive_group(required=True)
-    g.add_argument("--csv", metavar="PATH", help="bbstream_cli CSV, '-' for stdin")
-    g.add_argument("--log", metavar="BFL", help="Replay a log file (PC, needs indiflight_log_tools)")
-    src.add_argument("--follow", action="store_true", help="--csv is a growing file: keep reading (like tail -f)")
-    src.add_argument("--idle-timeout", type=float, default=None, help="With --follow: stop after this many seconds without rows")
-    src.add_argument("--header", metavar="BFL", help="Log with the header of the streamed log (bbstream_cli -r), for acc_1G etc. "
-                     "Waited for up to 30 s if it does not exist yet")
-    src.add_argument("--acc-1g", type=float, default=2048, help="acc_1G if there is no --header")
-    src.add_argument("--high-res", type=int, default=0, help="blackbox_high_resolution if there is no --header")
-    src.add_argument("--batch", type=int, default=64, help="Rows per processing block")
+    g = p.add_argument_group("input")
+    mut_excl = g.add_mutually_exclusive_group(required=True)
+    mut_excl.add_argument("--csv", metavar="PATH", help="bbstream_cli CSV, '-' for stdin")
+    mut_excl.add_argument("--log", metavar="BFL", help="Replay a log file (PC, needs indiflight_log_tools)")
+    g.add_argument("--follow", action="store_true", help="--csv is a growing file: keep reading (like tail -f)")
+    g.add_argument("--idle-timeout", type=float, default=None, help="With --follow: stop after this many seconds without rows")
+    g.add_argument("--params", metavar="CSV", help="Streaming (--csv): the header values of the streamed log, written by bbstream_cli -H "
+                     "(acc_1G etc.). Waited for up to 30 s if it does not exist yet. With --log the log's own header is used")
+    g.add_argument("--acc-1g", type=float, default=2048, help="acc_1G if there is no header")
+    g.add_argument("--high-res", type=int, default=0, help="blackbox_high_resolution if there is no header")
+    g.add_argument("--batch", type=int, default=64, help="Rows per processing block")
 
     g = p.add_argument_group("phases (" + ", ".join(PHASES) + ", or 'all')")
     g.add_argument("--phases", default="launch,probing,recovery,spin,waypoints", help="Phases used by the fit")
@@ -76,9 +76,10 @@ def main(argv=None):
     g.add_argument("--out", metavar="JSONL", help="Append every fit as a JSON line")
     g.add_argument("--once", action="store_true", help="Exit after the final fit")
     g.add_argument("--quiet", action="store_true")
+
     args = p.parse_args(argv)
 
-    log = (lambda *a: None) if args.quiet else (lambda *a: print(*a, file=sys.stderr, flush=True))
+    #%% check options
     try:
         d0 = "auto" if args.d0 == ["auto"] else tuple(float(v) for v in args.d0)
         if d0 != "auto" and len(d0) != 2:
@@ -93,11 +94,14 @@ def main(argv=None):
         p.error(str(e))
 
     fallback = dict(acc_1g=args.acc_1g, high_resolution=args.high_res)
+
+    # cmdline logging and output config
+    logger = (lambda *a: None) if args.quiet else (lambda *a: print(*a, file=sys.stderr, flush=True))
     out = open(args.out, "a") if args.out else None
     done = {"final": False}
 
     def on_result(kind, t, res, ms):
-        log(f"\n[{kind}] t = {t:.2f} s, solved in {ms:.1f} ms\n{res.summary()}")
+        logger(f"\n[{kind}] t = {t:.2f} s, solved in {ms:.1f} ms\n{res.summary()}")
         line = json.dumps(dict(kind=kind, t=float(t), solve_ms=ms, wall=time.time(), **res.to_dict()))
         if out:
             out.write(line + "\n")
@@ -107,33 +111,40 @@ def main(argv=None):
         if kind in ("final", "end"):
             done["final"] = True
 
+    #%% pipeline factory (the units are given when it is called)
     tracker = PhaseTracker(args.hover_speed, args.hover_rate, args.hover_time)
 
     def make(units):
         est = Estimator(cfg, wind_dir=wind_dir, wind_speed=args.wind_speed, fit_dir=not args.no_dir_search,
-                        max_dir_change_deg=args.max_dir_change, refine=args.refine, buffer_s=args.buffer_s, log=log)
+                        max_dir_change_deg=args.max_dir_change, refine=args.refine, buffer_s=args.buffer_s, log=logger)
         return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup, update_every_s=args.update_every,
-                        tracker=tracker, on_result=on_result, log=log)
+                        tracker=tracker, on_result=on_result, log=logger)
 
+    #%% understand header and units
     t0 = time.perf_counter()
     if args.log:
-        source = BflSource(args.log, make(U.Units()).names, batch=args.batch)
-        units = U.Units.from_header(source.params, **fallback)
+        source = BflSource(args.log, make(Units.Units()).names, batch=args.batch)
+        units = Units.Units.from_header(source.params, **fallback)
     else:
         params = {}
-        if args.header:
+        if args.params:
             for _ in range(300):
-                if os.path.exists(args.header):
-                    params = U.read_header_file(args.header)
+                if os.path.exists(args.params):
+                    try:
+                        params = Units.read_params_csv(args.params)
+                    except (OSError, ValueError):
+                        params = {}
                     if "acc_1G" in params:
                         break
                 time.sleep(0.1)
             if not params:
-                log(f"WARNING: no header in {args.header}, using --acc-1g/--high-res")
-        units = U.Units.from_header(params, **fallback)
+                logger(f"WARNING: no header values in {args.params}, using --acc-1g/--high-res")
+        units = Units.Units.from_header(params, **fallback)
         source = CsvSource(args.csv, make(units).names, batch=args.batch, follow=args.follow,
                            idle_timeout_s=args.idle_timeout)
-    log(f"units: {units.describe()}")
+    logger(f"units: {units.describe()}")
+
+    #%% make pipeline and feed it blocks
     pipe = make(units)
     t_read = time.perf_counter()
     try:
@@ -147,7 +158,7 @@ def main(argv=None):
         pipe.end(reason="interrupted")
     t1 = time.perf_counter()
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.
-    log(f"\n{pipe.rows} rows ({pipe.rows / max(pipe.fs or 1, 1):.0f} s of flight) in {t1 - t_read:.1f} s processing "
+    logger(f"\n{pipe.rows} rows ({pipe.rows / max(pipe.fs or 1, 1):.0f} s of flight) in {t1 - t_read:.1f} s processing "
         f"(+{t_read - t0:.1f} s loading), max RSS {rss:.0f} MB; samples per phase: "
         + ", ".join(f"{k} {v}" for k, v in zip(PHASES, pipe.est.count)))
     if out:

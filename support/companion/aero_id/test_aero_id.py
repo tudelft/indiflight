@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "LogAnalysis"))
 
 import aero_id  # noqa: E402,F401
 from aero_id import model as M  # noqa: E402
-from aero_id import units as U  # noqa: E402
+from aero_id import units as Units  # noqa: E402
 from aero_id.filters import FilterBank  # noqa: E402
 from aero_id.phases import PHASES  # noqa: E402
 from aero_id.pipeline import Estimator, Pipeline  # noqa: E402
@@ -74,9 +74,9 @@ def capture(log_path, cfg, wind_dir):
     M.Statistics.add = add
     try:
         est = Estimator(cfg, wind_dir=wind_dir, fit_dir=False, refine=0, log=lambda *a: None)
-        names = Pipeline(est, U.Units()).names
+        names = Pipeline(est, Units.Units()).names
         src = BflSource(log_path, names)
-        pipe = Pipeline(est, U.Units.from_header(src.params), log=lambda *a: None)
+        pipe = Pipeline(est, Units.Units.from_header(src.params), log=lambda *a: None)
         for block in src:
             pipe.feed(block)
     finally:

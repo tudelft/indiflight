@@ -52,6 +52,7 @@ static void on_sigint(int s) { (void) s; stop = 1; }
 typedef struct {
     FILE *f;
     FILE *bfl;  // -r: the log as received
+    const char *params_path;  // -H: header values as name,value lines
     bbs_t *b;
     char **names;  // columns of the header line last written
     size_t n_names;
@@ -70,6 +71,44 @@ static void bfl_on_log_bytes(void *user, const uint8_t *data, size_t len)
 {
     csv_t *c = user;
     if (c->bfl) fwrite(data, 1, len, c->bfl);
+}
+
+/* -H: the header's 'H name:value' lines as a CSV (name,value; a value with a comma or quote is quoted), rewritten
+ * for every header. Written to a temporary file and renamed, so a reader never sees half of it. */
+static void params_on_header(void *user, const uint8_t *hdr, size_t len)
+{
+    csv_t *c = user;
+    if (!c->params_path) return;
+    char tmp[4096];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", c->params_path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) { perror(tmp); return; }
+    fputs("name,value\n", f);
+    const char *p = (const char *) hdr, *end = p + len;
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t) (end - p));
+        const char *le = nl ? nl : end;
+        if (le - p > 2 && p[0] == 'H' && p[1] == ' ') {
+            const char *colon = memchr(p + 2, ':', (size_t) (le - p - 2));
+            if (colon) {
+                fwrite(p + 2, 1, (size_t) (colon - p - 2), f);
+                fputc(',', f);
+                const char *v = colon + 1;
+                size_t vn = (size_t) (le - v);
+                if (vn && v[vn - 1] == '\r') vn--;
+                if (memchr(v, ',', vn) || memchr(v, '"', vn)) {
+                    fputc('"', f);
+                    for (size_t i = 0; i < vn; i++) { if (v[i] == '"') fputc('"', f); fputc(v[i], f); }
+                    fputc('"', f);
+                } else {
+                    fwrite(v, 1, vn, f);
+                }
+                fputc('\n', f);
+            }
+        }
+        p = le + 1;
+    }
+    if (fclose(f) || rename(tmp, c->params_path)) perror(c->params_path);
 }
 
 static void csv_on_rows(void *user, const int64_t *rows, size_t n_rows, size_t n_cols)
@@ -230,27 +269,29 @@ static void print_status(const bbs_t *b, const char *dev_is_tty)
 static void usage(const char *a0)
 {
     fprintf(stderr,
-        "usage: %s (-d tty | -f file|-) [-b baud] [-o out.csv] [-r out.BFL] [-n decode_bytes] [-g header_gap_ms]\n"
+        "usage: %s (-d tty | -f file|-) [-b baud] [-o out.csv] [-r out.BFL] [-H params.csv] [-n decode_bytes] [-g header_gap_ms]\n"
         "       [-p rt_prio] [-c reader_cpu] [-L] [-v]\n"
         "  -r  also write the log as received (a .BFL for blackbox_decode / the log tools)\n"
+        "  -H  write the header values (name,value per line) to a CSV, rewritten for every new header\n"
         "  -L  do not set ASYNC_LOW_LATENCY on the serial port\n", a0);
 }
 
 int main(int argc, char **argv)
 {
-    const char *dev = NULL, *file = NULL, *out = NULL, *bfl = NULL;
+    const char *dev = NULL, *file = NULL, *out = NULL, *bfl = NULL, *params = NULL;
     long baud = 2000000;
     unsigned decode_bytes = 0;
     int header_gap_ms = 0;
     int verbose = 0, opt;
 
-    while ((opt = getopt(argc, argv, "d:f:b:o:r:n:g:p:c:Lvh")) != -1) {
+    while ((opt = getopt(argc, argv, "d:f:b:o:r:H:n:g:p:c:Lvh")) != -1) {
         switch (opt) {
         case 'd': dev = optarg; break;
         case 'f': file = optarg; break;
         case 'b': baud = atol(optarg); break;
         case 'o': out = optarg; break;
         case 'r': bfl = optarg; break;
+        case 'H': params = optarg; break;
         case 'n': decode_bytes = (unsigned) atoi(optarg); break;
         case 'g': header_gap_ms = atoi(optarg); break;
         case 'p': rt_prio = atoi(optarg); break;
@@ -275,6 +316,7 @@ int main(int argc, char **argv)
     if (mlock(ring, RING_SIZE)) fprintf(stderr, "note: mlock failed: %s\n", strerror(errno));
 
     csv_t csv = { 0 };
+    csv.params_path = params;
     if (out) {
         csv.f = fopen(out, "w");
         if (!csv.f) { perror(out); return 1; }
@@ -291,7 +333,7 @@ int main(int argc, char **argv)
 
     bbs_config_t cfg = { .decode_every_bytes = decode_bytes, .header_gap_ms = header_gap_ms,
                          .on_rows = csv_on_rows, .user = &csv, .discard_rows = 1,
-                         .on_log_bytes = bfl_on_log_bytes };
+                         .on_log_bytes = bfl_on_log_bytes, .on_header = params_on_header };
     bbs_t *b = bbs_create(&cfg);
     if (!b) return 1;
     csv.b = b;

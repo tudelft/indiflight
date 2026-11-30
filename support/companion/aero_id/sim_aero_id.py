@@ -86,16 +86,16 @@ def packetise(log, out):
 
 def run_aero_id(pkt, wd, bbstream, extra):
     """bbstream_cli -f packets | python -m aero_id --csv -, as on the companion."""
-    bfl = os.path.join(wd, "stream.BFL")
+    params = os.path.join(wd, "params.csv")
     out = os.path.join(wd, "fits.jsonl")
     if os.path.exists(out):
         os.remove(out)
     env = dict(os.environ, PYTHONPATH=HERE + os.pathsep + os.environ.get("PYTHONPATH", ""))
     t0 = time.perf_counter()
     with open(os.path.join(wd, "aero_id.txt"), "w") as err:
-        bbs = subprocess.Popen([bbstream, "-f", pkt, "-o", "/dev/stdout", "-r", bfl], stdout=subprocess.PIPE,
+        bbs = subprocess.Popen([bbstream, "-f", pkt, "-o", "/dev/stdout", "-H", params], stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL)
-        aid = subprocess.run([sys.executable, "-m", "aero_id", "--csv", "-", "--header", bfl, "--out", out, *extra],
+        aid = subprocess.run([sys.executable, "-m", "aero_id", "--csv", "-", "--params", params, "--out", out, *extra],
                              stdin=bbs.stdout, stderr=err, env=env)
         bbs.wait()
     dt = time.perf_counter() - t0

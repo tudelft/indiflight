@@ -48,15 +48,15 @@ No simplex or gradient method is used. Everything is evaluated on grids or by 1-
 # companion (deployed build directory): UART -> bbstream_cli -> aero_id
 ./live.sh -d /dev/serial0 -b 2000000 -o ~/aero_id_logs -- --update-every 20
 # the same by hand
-bbstream_cli -d /dev/serial0 -b 2000000 -o /dev/stdout -r flight.BFL \
-  | ./aero_id.sh --csv - --header flight.BFL --out fits.jsonl
+bbstream_cli -d /dev/serial0 -b 2000000 -o /dev/stdout -H params.csv \
+  | ./aero_id.sh --csv - --params params.csv --out fits.jsonl
 
 # PC: replay a log (needs indiflight_log_tools); run from this directory or put it on PYTHONPATH
 python -m aero_id --log LOG00001.BFL --update-every 20
 python -m aero_id --log LOG00001.BFL --wind-dir 0 1 0 --wind-speed 3     # wind fixed, for tests
 ```
 
-- **Header values.** `--header` is the log that bbstream writes (`-r`). From its header, aero_id takes `acc_1G`, `blackbox_high_resolution` and `motorOutput`, which the CSV does not carry. Without it, give `--acc-1g` and `--high-res`.
+- **Header values.** `acc_1G`, `blackbox_high_resolution` and `motorOutput` are not in the CSV. When streaming, they come from the CSV that `bbstream_cli -H` writes (`--params`, rewritten for every header). With `--log` they come from the log's own header. Without either, give `--acc-1g` and `--high-res`.
 - **Output.** Every fit is one JSON line. It holds:
   - the parameters with names and std, Phi, phi and d0;
   - the wind speed and direction, and where the direction came from;
