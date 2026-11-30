@@ -598,8 +598,15 @@ bool blackboxDeviceOpen(void)
                 portOptions |= SERIAL_STOPBITS_1;
             }
 
+            portMode_e portMode = BLACKBOX_SERIAL_PORT_MODE;
+#ifdef USE_EXT_MODEL
+            // packet mode on a port of its own: the RX line carries the companion's uplink (flight/ext_model.c)
+            if (serialPacketsEnabled() && blackboxPortSharing != PORTSHARING_SHARED) {
+                portMode = MODE_RXTX;
+            }
+#endif
             blackboxPort = openSerialPort(portConfig->identifier, FUNCTION_BLACKBOX, NULL, NULL, baudRates[baudRateIndex],
-                BLACKBOX_SERIAL_PORT_MODE, portOptions);
+                portMode, portOptions);
 
             /*
              * The slowest MicroSD cards have a write latency approaching 400ms. The OpenLog's buffer is about 900
@@ -744,6 +751,23 @@ bool isBlackboxErased(void)
         return true;
         break;
     }
+}
+#endif
+
+#ifdef USE_EXT_MODEL
+/**
+ * Read up to max bytes the companion sent on the blackbox serial port (packet mode only). Returns the count.
+ */
+int blackboxSerialRead(uint8_t *buf, int max)
+{
+    if (blackboxConfig()->device != BLACKBOX_DEVICE_SERIAL || !blackboxPort || !(blackboxPort->mode & MODE_RX)) {
+        return 0;
+    }
+    int n = 0;
+    while (n < max && serialRxBytesWaiting(blackboxPort)) {
+        buf[n++] = serialRead(blackboxPort);
+    }
+    return n;
 }
 #endif
 

@@ -76,6 +76,7 @@
 #include "flight/wind_estimator.h"
 #include "flight/catapult.h"
 #include "flight/throw.h"
+#include "flight/ext_model.h"
 #include "flight/geofence.h"
 
 #include "io/beeper.h"
@@ -474,6 +475,9 @@ static const blackboxDeltaFieldDefinition_t blackboxMainFields[] = {
     {"localQuat",      3, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
     // flight phase for companion analysis, see blackboxFcPhase()
     {"fc_phase",      -1, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
+    // ack of the companion's model uplink (flight/ext_model.c): fit id and extModelStatus_e, 0 without USE_EXT_MODEL
+    {"ext_model_id",  -1, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
+    {"ext_model_status", -1, UNSIGNED, .Ipredict = PREDICT(0),    .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(POS)},
 
 #ifdef USE_TELEMETRY_PI
     {"latest_key_pressed", -1, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(UNSIGNED_VB), CONDITION(POS)},
@@ -854,6 +858,8 @@ typedef struct blackboxMainState_s {
     int16_t accSp[XYZ_AXIS_COUNT]; // will be cm/s/s, so this is fine
     int16_t localQuat[4]; // will be quaternion
     uint32_t fc_phase;    // bit field, see blackboxFcPhase()
+    uint16_t ext_model_id;
+    uint16_t ext_model_status;
 #ifdef USE_TELEMETRY_PI
     uint8_t latest_key_pressed;
 #endif
@@ -1339,6 +1345,8 @@ static void writeIntraframe(void)
         blackboxWriteSigned16VBArray(blackboxCurrent->accSp, XYZ_AXIS_COUNT);
         blackboxWriteSigned16VBArray(blackboxCurrent->localQuat, 4);
         blackboxWriteUnsignedVB(blackboxCurrent->fc_phase);
+        blackboxWriteUnsignedVB(blackboxCurrent->ext_model_id);
+        blackboxWriteUnsignedVB(blackboxCurrent->ext_model_status);
 #ifdef USE_TELEMETRY_PI
         blackboxWriteUnsignedVB(blackboxCurrent->latest_key_pressed);
 #endif
@@ -1686,6 +1694,8 @@ static void writeInterframe(void)
         arraySubInt16(deltas16, blackboxCurrent->localQuat, blackboxLast->localQuat, 4);
         blackboxWriteSigned16VBArray(deltas16, 4);
         blackboxWriteSignedVB((int32_t) (blackboxCurrent->fc_phase - blackboxLast->fc_phase));
+        blackboxWriteSignedVB((int32_t) blackboxCurrent->ext_model_id - (int32_t) blackboxLast->ext_model_id);
+        blackboxWriteSignedVB((int32_t) blackboxCurrent->ext_model_status - (int32_t) blackboxLast->ext_model_status);
 
 #ifdef USE_TELEMETRY_PI
         blackboxWriteUnsignedVB(blackboxCurrent->latest_key_pressed - blackboxLast->latest_key_pressed);
@@ -2228,6 +2238,13 @@ static void loadMainState(timeUs_t currentTimeUs)
     blackboxCurrent->localQuat[2] = lrintf(posMeasNed.quat.y * UNIT_FLOAT_TO_SIGNED16VB);
     blackboxCurrent->localQuat[3] = lrintf(posMeasNed.quat.z * UNIT_FLOAT_TO_SIGNED16VB);
     blackboxCurrent->fc_phase = blackboxFcPhase();
+#ifdef USE_EXT_MODEL
+    blackboxCurrent->ext_model_id = extModelId();
+    blackboxCurrent->ext_model_status = (uint16_t) extModelStatus();
+#else
+    blackboxCurrent->ext_model_id = 0;
+    blackboxCurrent->ext_model_status = 0;
+#endif
 #ifdef USE_TELEMETRY_PI
     blackboxCurrent->latest_key_pressed = lrintf(latestKeyPressed());
 #endif
@@ -2991,6 +3008,9 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE("wind_est_min_yaw_rate_mrads", "%d", (int) lrintf(WIND_EST_MIN_YAW_RATE * 1000.f));
 #endif
         BLACKBOX_PRINT_HEADER_LINE("ahrs_process_denom", "%d",  ahrsConfig()->ahrs_process_denom);
+#ifdef USE_EXT_MODEL
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_MODE, "%d",  extModelConfig()->mode);
+#endif
 #ifdef USE_EKF
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EKF_USE_QUAT_MEASUREMENT, "%d",       ekfConfig()->use_quat_measurement);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EKF_USE_FOR_MANUAL_FLIGHT, "%d",      ekfConfig()->use_for_manual_flight);

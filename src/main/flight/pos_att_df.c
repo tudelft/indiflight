@@ -3,6 +3,9 @@
  * differential flatness with an aerodynamic model, Tal (2022), for
  * tailsitters (position_attitude_mapping = DF). The craft model (PHI, K, n)
  * in posGetAttSpNedAndSpfSpBody_DF is hardcoded for the DarkO tailsitter.
+ * With ext_model_mode = APPLY and a model from the companion (flight/ext_model.c),
+ * PHI and K come from that model, and the aero terms use the airspeed with its
+ * wind instead of the ground speed.
  *
  * Copyright 2023 Till Blaha (Delft University of Technology)
  * Copyright 2024 Robin Ferede (Delft University of Technology)
@@ -39,6 +42,7 @@
 #include "pg/pg_ids.h"
 #include "config/config.h"
 #include "flight/indi.h"
+#include "flight/ext_model.h"
 
 #ifdef USE_LOCAL_POSITION
 
@@ -211,7 +215,32 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     };
     const float *PHIRows[3] = { PHI[0], PHI[1], PHI[2] };
     const fp_vector_t AX = { .V.X = 0.f, .V.Y = 0.f, .V.Z = -1.f };
-    const float K[2] = { 1.413e-6f/0.7f, 1.413e-6f/0.7f }; // propeller constant divided by mass
+    float K[2] = { 1.413e-6f/0.7f, 1.413e-6f/0.7f }; // propeller constant divided by mass
+
+    // airspeed for the aero terms: the ground speed, unless the companion's model gives the wind
+    fp_vector_t v_air_I = v_I;
+#ifdef USE_EXT_MODEL
+    const extModel_t *ext = extModelApplied();
+    if (ext) {
+        // force block of Phi (rows/columns u, v, w) and the thrust constant, per kg as here
+        const float invMass = 1.f / ext->p[EXT_MODEL_P_MASS];
+        const float cxu = ext->p[EXT_MODEL_P_CXU] * invMass;
+        const float czu = ext->p[EXT_MODEL_P_CZU] * invMass;
+        const float cyv = ext->p[EXT_MODEL_P_CYV] * invMass;
+        const float czw = ext->p[EXT_MODEL_P_CZW] * invMass;
+        PHI[0][0] = cxu;  PHI[0][1] = 0.f;  PHI[0][2] = czu;
+        PHI[1][0] = 0.f;  PHI[1][1] = cyv;  PHI[1][2] = 0.f;
+        PHI[2][0] = czu;  PHI[2][1] = 0.f;  PHI[2][2] = czw;
+        // thrust along AX = -z: K = -Fz per omega^2 / m
+        K[0] = -ext->p[EXT_MODEL_P_FZ_W2_0] * invMass;
+        K[1] = -ext->p[EXT_MODEL_P_FZ_W2_1] * invMass;
+        if (ext->flags & EXT_MODEL_FLAG_WIND) {
+            v_air_I.V.X -= ext->p[EXT_MODEL_P_WIND_N];
+            v_air_I.V.Y -= ext->p[EXT_MODEL_P_WIND_E];
+            v_air_I.V.Z -= ext->p[EXT_MODEL_P_WIND_D];
+        }
+    }
+#endif
     const float* omega = indiRun.omega; // just use indiRun.omega
     const int n = 2;
     // const float K[4] = { 1.88e-7f/0.41f, 1.88e-7f/0.41f, 1.88e-7f/0.41f, 1.88e-7f/0.41f }; // propeller constant divided by mass
@@ -241,7 +270,7 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     fp_vector_t a_I_bpf;
     fp_vector_t f_I_model;
     fp_vector_t f_I_lpf;
-    getSpfInertialPhi(&f_I_model, PHIRows, &AX, K, omega, n, &q, &v_I);
+    getSpfInertialPhi(&f_I_model, PHIRows, &AX, K, omega, n, &q, &v_air_I);
     for (int axis = 0; axis < 3; axis++) {
         a_I_bpf.A[axis] = biquadFilterApply(&dfAccelerationFilter[axis], a_I.A[axis]);
         f_I_lpf.A[axis] = biquadFilterApply(&dfModelSpfFilter[axis], f_I_model.A[axis]);
@@ -253,7 +282,7 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
 
     fp_quaternion_t q_r;
     float T_r;
-    if (spfDFT(&q_r, &T_r, Psi_r, &f_I_r, PHIRows, &AX, &v_I)) {
+    if (spfDFT(&q_r, &T_r, Psi_r, &f_I_r, PHIRows, &AX, &v_air_I)) {
         // sanity check, run getSpfInertialPhi again on inversion
         // fp_vector_t f_I_model_r;
         // getSpfInertialPhi(&f_I_model_r, PHIRows, &AX, K, omega, n, &q_r, &v_I);

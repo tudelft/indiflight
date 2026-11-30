@@ -106,6 +106,7 @@
 #include "flight/indi.h"
 #include "flight/indi_init.h"
 #include "flight/pos_ctl.h"
+#include "flight/ext_model.h"
 #include "flight/pid_init.h"
 #include "flight/position.h"
 #include "flight/servos.h"
@@ -756,6 +757,9 @@ void init(void)
 #endif
 #ifdef USE_LOCAL_POSITION
     posCtlInit();
+#endif
+#ifdef USE_EXT_MODEL
+    extModelInit();
 #endif
     setSticksReference();
 

@@ -43,6 +43,7 @@
 #define USE_EKF
 #define USE_LOCAL_POSITION
 #define USE_TRAJECTORY_TRACKER
+#define USE_EXT_MODEL            ## model from the companion on the blackbox port RX (needs USE_BLACKBOX)
 
 ## ----- DANGERZONE
 #define USE_THROW_TO_ARM
@@ -100,6 +101,7 @@ aux 5 36 2 1700 2100 0 0
 aux 6 56 6 1700 2100 0 0
 
 # blackbox config
+set ext_model_mode = 0           # companion model on the blackbox RX: 0 off, 1 shadow (ack only), 2 apply (DF mapping)
 set blackbox_mode = NORMAL
 set blackbox_disable_pids = ON
 set blackbox_disable_setpoint = ON

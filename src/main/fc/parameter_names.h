@@ -259,6 +259,10 @@
 #define PARAM_NAME_THROW_TO_ARM_ALLOW_MANUAL_MODES "throw_to_arm_allow_manual_modes"
 #endif
 
+#ifdef USE_EXT_MODEL
+#define PARAM_NAME_EXT_MODEL_MODE "ext_model_mode"
+#endif
+
 #ifdef USE_LEARNER
 #define PARAM_NAME_LEARNER_MODE_PROBING "learner_mode_probing"
 #define PARAM_NAME_LEARNER_MODE_FX "learner_mode_fx"

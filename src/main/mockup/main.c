@@ -51,6 +51,7 @@
 #include "scheduler/scheduler.h"
 
 #include "telemetry/uros.h"
+#include "flight/ext_model.h"
 
 #ifndef USE_TELEMETRY_PI
 #error "MOCKUP target requires USE_TELEMETRY_PI"
@@ -188,4 +189,13 @@ void tick(void)
     if (filterInnerLoopShouldRun) {
         getTask(TASK_INNER_LOOP)->attribute->taskFunc( currentTimeUs );
     }
+
+#ifdef USE_EXT_MODEL
+    // TASK_EXT_MODEL at 100 Hz; the companion's bytes come from extModelMockupRx()
+    static timeUs_t extModelLastUs = 0;
+    if (cmpTimeUs(currentTimeUs, extModelLastUs) >= 10000) {
+        extModelUpdate(currentTimeUs);
+        extModelLastUs = currentTimeUs;
+    }
+#endif
 }

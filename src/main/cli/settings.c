@@ -69,6 +69,7 @@
 #include "flight/learner.h"
 #include "flight/learning_prober.h"
 #include "flight/throw.h"
+#include "flight/ext_model.h"
 #include "flight/ekf.h"
 #include "flight/nn_control.h"
 #include "flight/geofence.h"
@@ -1428,6 +1429,11 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_THROW_TO_ARM_RELEASE_DELAY_MS,   VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 5000 }, PG_THROW_CONFIG, offsetof(throwConfig_t, releaseDelayMs) },
     { PARAM_NAME_THROW_TO_ARM_IDLE_BEFORE_THROW,   VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_THROW_CONFIG, offsetof(throwConfig_t, idleBeforeThrow) },
     { PARAM_NAME_THROW_TO_ARM_ALLOW_MANUAL_MODES,   VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_THROW_CONFIG, offsetof(throwConfig_t, allowManualModes) },
+#endif
+
+#ifdef USE_EXT_MODEL
+    // model from the companion on the blackbox port RX: 0 off, 1 shadow (validate and ack only), 2 apply (pos_att_df.c)
+    { PARAM_NAME_EXT_MODEL_MODE,            VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 2 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, mode) },
 #endif
 
 #ifdef USE_LEARNER

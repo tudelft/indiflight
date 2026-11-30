@@ -119,6 +119,7 @@ COMMON_SRC = \
             flight/learner.c \
             flight/learning_prober.c \
             flight/throw.c \
+            flight/ext_model.c \
             flight/rpm_filter.c \
             flight/servos.c \
             flight/servos_tricopter.c \
@@ -309,6 +310,7 @@ SPEED_OPTIMISED_SRC := $(SPEED_OPTIMISED_SRC) \
             flight/learner.c \
             flight/learning_prober.c \
             flight/throw.c \
+            flight/ext_model.c \
             flight/rpm_filter.c \
             flight/ekf.c \
             flight/ekf_calc.c \
