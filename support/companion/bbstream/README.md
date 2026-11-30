@@ -10,7 +10,7 @@ every window. Both builds pass `-fsigned-char` for that; keep it when adding ano
 
 ```
 make              # obj/bbstream_cli and obj/blackbox_decode (reference decoder, for the tests)
-make test         # python3 test_bbstream.py (uses logs-mockup/LOG00043.BFL)
+make test         # python3 test_bbstream.py (uses testdata/LOG00043.BFL)
 ./obj/bbstream_cli -d /dev/serial0 -b 2000000 -o out.csv -v      # CSV is written as rows arrive; Ctrl-C to stop
 ./obj/bbstream_cli -f capture.bin -o out.csv                      # replay a capture, or "-f -" for stdin
 ./obj/bbstream_cli -d /dev/serial0 -b 2000000 -o out.csv -v -L   # without ASYNC_LOW_LATENCY, to compare overruns

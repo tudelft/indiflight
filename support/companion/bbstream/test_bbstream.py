@@ -45,7 +45,7 @@ def _find(env, *candidates):
 
 CLI = _find("BBSTREAM_CLI", ("bbstream_cli",), ("obj", "bbstream_cli"))
 REF = _find("BBSTREAM_REF", ("blackbox_decode",), ("obj", "blackbox_decode"))
-DEFAULT_LOG = _find("BBSTREAM_LOG", ("LOG00043.BFL",), ("..", "..", "..", "logs-mockup", "LOG00043.BFL"))
+DEFAULT_LOG = _find("BBSTREAM_LOG", ("LOG00043.BFL",), ("testdata", "LOG00043.BFL"))
 
 
 def HEADER_BYTES(data):

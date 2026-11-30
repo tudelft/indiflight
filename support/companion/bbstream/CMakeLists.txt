@@ -42,7 +42,7 @@ if(BBSTREAM_TESTS)
 
     configure_file(${CMAKE_SOURCE_DIR}/test_bbstream.py ${CMAKE_BINARY_DIR}/test_bbstream.py COPYONLY)
     configure_file(${CMAKE_SOURCE_DIR}/../blackbox_packets.py ${CMAKE_BINARY_DIR}/blackbox_packets.py COPYONLY)
-    configure_file(${CMAKE_SOURCE_DIR}/../../../logs-mockup/LOG00043.BFL ${CMAKE_BINARY_DIR}/LOG00043.BFL COPYONLY)
+    configure_file(${CMAKE_SOURCE_DIR}/testdata/LOG00043.BFL ${CMAKE_BINARY_DIR}/LOG00043.BFL COPYONLY)
 
     enable_testing()
     add_test(NAME bbstream COMMAND python3 ${CMAKE_BINARY_DIR}/test_bbstream.py)
