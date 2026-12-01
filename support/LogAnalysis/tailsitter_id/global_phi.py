@@ -212,10 +212,17 @@ def weighted_mse_loss(pred, true, weight):
     return torch.sum( (weight * (pred - true)) ** 2)
 
 
-def fit(x, y_true, n_samples, exclude=DEFAULT_EXCLUDE, epochs=100, lr=5e-1, device="cpu", verbose=True):
-    """LBFGS fit as in tailsitterGlobalPhi.py. Returns the fitted GlobalPhiTailsitter."""
+def fit(x, y_true, n_samples, exclude=DEFAULT_EXCLUDE, epochs=100, lr=5e-1, device="cpu", verbose=True,
+        fixed_phi=None):
+    """LBFGS fit as in tailsitterGlobalPhi.py. Returns the fitted GlobalPhiTailsitter.
+
+    fixed_phi: if given, phi is held at this value instead of being fitted."""
     model = GlobalPhiTailsitter()
     model.to(device=device)
+    if fixed_phi is not None:
+        with torch.no_grad():
+            model.sqrtphi.fill_(float(fixed_phi) ** 0.5)
+        exclude = list(exclude) + ["sqrtphi"]
     for par in exclude:
         model.get_parameter(par).requires_grad = False
 
@@ -341,8 +348,8 @@ class GlobalPhiActuationModel(ActuationModel):
             return self.model(x, include_aero=False).numpy().T.astype(float)
 
 
-def fit_global_phi(data, name="global phi fit", epochs=100, use_acc_smooth=True, verbose=True):
+def fit_global_phi(data, name="global phi fit", epochs=100, use_acc_smooth=True, verbose=True, fixed_phi=None):
     """Fit the global phi model to a (cropped) log DataFrame; return (GlobalPhiActuationModel, torch model, prep)."""
     prep = prepare_data(data, use_acc_smooth=use_acc_smooth)
-    model = fit(prep['x'], prep['y_true'], prep['n_samples'], epochs=epochs, verbose=verbose)
+    model = fit(prep['x'], prep['y_true'], prep['n_samples'], epochs=epochs, verbose=verbose, fixed_phi=fixed_phi)
     return GlobalPhiActuationModel(model, name=name), model, prep

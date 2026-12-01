@@ -3,7 +3,8 @@
 bbstream rows hold the same values as blackbox_decode's CSV (default units), so the conversions are
 those of indiflight_log_importer.py. Three of them need header values (acc_1G,
 blackbox_high_resolution, motorOutput), which the CSV does not carry: they come from the log header
-(bbstream_cli -H, or the .BFL being replayed) or from the command line.
+(bbstream_cli -H, or the .BFL being replayed) or from the command line. So does acc_lpf_hz, the
+cutoff of the onboard PT2 of accSmooth, which the other channels get as well (filters.py).
 """
 
 import numpy as np
@@ -43,7 +44,8 @@ def read_params_csv(path):
 
 
 class Units:
-    def __init__(self, acc_1g=2048, high_resolution=0, motor_output=(DSHOT_MIN, DSHOT_MAX)):
+    def __init__(self, acc_1g=2048, high_resolution=0, motor_output=(DSHOT_MIN, DSHOT_MAX), acc_lpf_hz=50.):
+        self.acc_lpf_hz = float(acc_lpf_hz)
         self.acc_1g = float(acc_1g)
         self.high_resolution = int(high_resolution)
         self.motor_low, self.motor_high = (float(v) for v in motor_output)
@@ -55,6 +57,8 @@ class Units:
             kw["acc_1g"] = float(params["acc_1G"])
         if "blackbox_high_resolution" in params:
             kw["high_resolution"] = int(params["blackbox_high_resolution"])
+        if "acc_lpf_hz" in params:
+            kw["acc_lpf_hz"] = float(params["acc_lpf_hz"]) / 100.  # logged * 100
         if "motorOutput" in params:
             try:
                 kw["motor_output"] = tuple(float(v) for v in params["motorOutput"].split(","))
@@ -64,7 +68,7 @@ class Units:
 
     def describe(self):
         return (f"acc_1G {self.acc_1g:g}, blackbox_high_resolution {self.high_resolution}, "
-                f"motorOutput {self.motor_low:g},{self.motor_high:g}")
+                f"motorOutput {self.motor_low:g},{self.motor_high:g}, acc_lpf_hz {self.acc_lpf_hz:g}")
 
 
 # column groups read from the stream: name -> (raw columns, required)
@@ -73,16 +77,15 @@ def needed_columns():
         "loop": (["loopIteration"], True),
         "time": (["time"], True),
         "gyro": ([f"gyroADCafterRpm[{i}]" for i in range(3)], True),
-        "acc": ([f"accADCafterRpm[{i}]" for i in range(3)], True),
+        "acc": ([f"accSmooth[{i}]" for i in range(3)], True),     # onboard PT2 at acc_lpf_hz
         "omega": ([f"omegaUnfiltered[{i}]" for i in range(N_MOTORS)], True),
         "servo": ([f"servo_feedback[{i}]" for i in range(2)], True),
         "quat": ([f"quat[{i}]" for i in range(4)], True),
         "vel": ([f"vel[{i}]" for i in range(3)], True),
+        "pos": (["pos[2]"], False),             # height above the arming point: ground contact
         "motor": ([f"motor[{i}]" for i in range(N_MOTORS)], True),
         "fc_phase": (["fc_phase"], False),
         "tt_active": (["tt_active"], False),
-        "wind_dir": (["wind_dir"], False),      # onboard wind estimator: from, 0.1 deg
-        "wind_state": (["wind_state"], False),
     }
     return cols
 
@@ -104,6 +107,8 @@ def to_si(group, raw, u):
         return raw / UNIT_FLOAT_TO_SIGNED16VB
     if group == "vel":
         return raw / 100.  # cm/s -> m/s
+    if group == "pos":
+        return raw / 1000.  # mm -> m
     if group == "motor":
         return (raw - u.motor_low) / (u.motor_high - u.motor_low)
-    return raw  # loop, fc_phase, tt_active, wind_dir, wind_state: raw integers
+    return raw  # loop, fc_phase, tt_active: raw integers

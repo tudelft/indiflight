@@ -84,7 +84,7 @@ class CsvSource:
 class BflSource:
     """Replay a .BFL with indiflight_log_tools (raw blackbox_decode values = bbstream values)."""
 
-    def __init__(self, path, names, batch=64, log_id=1):
+    def __init__(self, path, names, batch=64, log_id=1, crop=None):
         from indiflight_log_tools import IndiflightLog
         self.log = IndiflightLog(path, logId=log_id)
         self.params = self.log.parameters
@@ -95,6 +95,10 @@ class BflSource:
                                      for nm in names])
         if "loopIteration" in names and "loopIteration" not in cols and raw.index.name == "loopIteration":
             self.data[:, names.index("loopIteration")] = raw.index.to_numpy(dtype=float)
+        if crop is not None:  # (start, end) in s from the first sample, as IndiflightLog(resetTime=True)
+            t = self.data[:, names.index("time")] * 1e-6
+            t = t - t[0]
+            self.data = self.data[(t >= crop[0]) & (t <= crop[1])]
         self.batch = batch
 
     def __iter__(self):

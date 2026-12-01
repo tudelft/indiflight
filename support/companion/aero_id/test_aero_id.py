@@ -6,7 +6,7 @@ the path, plus indiflight_log_tools).
 1. filters.FilterBank == scipy sosfilt (initial state sosfilt_zi) + Signal.dot()
 2. the fit at one grid point == dense weighted least squares over all samples, with the aero regressors
    of tailsitter_id.aero_fit
-3. the fit with the wind speed and phi grids and the refinement == the exact fit at the point found
+3. the fit with the wind speed and phi grids and the refinement ends at the minimum of the exact cost
 Checks 2 and 3 use the signals the pipeline produced from the log, so they test the algebra, not the
 filtering. For the accuracy against a simulation's true parameters, see sim_aero_id.py.
 """
@@ -60,29 +60,30 @@ def test_filter():
         dref = np.diff(ref) * fs
         check(f"derivative {fc:g} Hz == Signal.dot()", yd[1:, c], dref, 1e-8)
 
+    # firmware PT2 (pt2FilterGain, common/filter.c) before the Butterworth, on the channels other than accSmooth
+    from scipy.signal import lfilter
+    bank = FilterBank([10.] * 2, fs, pt2_hz=[50., 0.])
+    y, _ = bank.run(t, x[:, :2])
+    rc = 1. / (2. * 1.553773974 * np.pi * 50.)  # the firmware's formula, written out
+    k = (1. / fs) / (rc + 1. / fs)
+    p = x[:, 0]
+    for _ in range(2):  # two PT1 stages y[n] = y[n-1] + k (x[n] - y[n-1]), starting at x[0]
+        p = lfilter([k], [1., k - 1.], p, zi=[(1. - k) * x[0, 0]])[0]
+    sos = butter(2, 10., "lowpass", fs=fs, output="sos")
+    check("PT2 50 Hz + Butterworth == firmware PT1 x 2 + sosfilt", y[:, 0], sosfilt(sos, p, zi=x[0, 0] * sosfilt_zi(sos))[0], 1e-10)
+    check("pt2_hz 0 passes through", y[:, 1], sosfilt(sos, x[:, 1], zi=x[0, 1] * sosfilt_zi(sos))[0], 1e-10)
 
-def capture(log_path, cfg, wind_dir):
-    """Run the pipeline (fixed wind direction) and keep the samples it adds to the statistics."""
-    rec = []
-    orig = M.Statistics.add
 
-    def add(self, labels, sig, wind_dir=None):
-        keep = labels >= 0
-        rec.append((labels[keep].copy(), {k: v[keep].copy() for k, v in sig.items()}))
-        orig(self, labels, sig, wind_dir)
-
-    M.Statistics.add = add
-    try:
-        est = Estimator(cfg, wind_dir=wind_dir, fit_dir=False, refine=0, log=lambda *a: None)
-        names = Pipeline(est, Units.Units()).names
-        src = BflSource(log_path, names)
-        pipe = Pipeline(est, Units.Units.from_header(src.params), log=lambda *a: None)
-        for block in src:
-            pipe.feed(block)
-    finally:
-        M.Statistics.add = orig
-    labels = np.concatenate([r[0] for r in rec])
-    sig = {k: np.concatenate([r[1][k] for r in rec]) for k in rec[0][1]}
+def capture(log_path, cfg, wind):
+    """Run the pipeline (mode fixed) and return the samples it buffered: labels, signals, the estimator."""
+    est = Estimator(cfg, mode="fixed", wind=tuple(wind[:2]), log=lambda *a: None)
+    names = Pipeline(est, Units.Units()).names
+    src = BflSource(log_path, names)
+    pipe = Pipeline(est, Units.Units.from_header(src.params), log=lambda *a: None)
+    for block in src:
+        pipe.feed(block)
+    labels = np.concatenate([lab.astype(int) for lab, _ in est.buffer])
+    sig = {k: np.concatenate([s[k] for _, s in est.buffer]).astype(float) for k in est.KEYS}
     return labels, sig, est
 
 
@@ -123,10 +124,10 @@ def test_fit(log_path, wind):
     wdir = tuple(np.asarray(wind) / np.linalg.norm(wind))
     Vw, phi, d0 = float(np.linalg.norm(wind)), 0.33, (-0.36, -0.15)
     cfg = M.FitConfig(wind_speeds=np.array([Vw]), phi_grid=np.array([phi]), d0=d0)
-    labels, sig, est = capture(log_path, cfg, wdir)
+    labels, sig, est = capture(log_path, cfg, np.asarray(wind, float))
     sel = np.isin(labels, [PHASES.index(p) for p in cfg.phases])
     sig = {k: v[sel] for k, v in sig.items()}
-    res = est.stats.solve()
+    res = est._from_buffer(cfg, np.asarray(wdir, float)).solve()  # the statistics at one grid point
     A, y = dense(cfg, sig, wdir, Vw, phi, np.array(d0))
     N = len(y)
     # weights: 1/std of the outputs, then 1/RMS of that fit's residual
@@ -143,20 +144,26 @@ def test_fit(log_path, wind):
     check("fit: R^2 == dense", res.r2, r2, 1e-6)
     print(f"     {N} samples, Cxu {res.theta_aero[0]:.5e}, Czu {res.theta_aero[1]:.5e}")
 
-    # grids + refinement == exact at the point found
+    # grid, parabolas and refinement end at the minimum of the exact cost
     cfg_g = M.FitConfig(d0=d0)
-    est_g = Estimator(cfg_g, wind_dir=wdir, fit_dir=False, refine=2, log=lambda *a: None)
+    est_g = Estimator(cfg_g, mode="global", refine=2, log=lambda *a: None)
     est_g.fs = 250.
     for a in range(0, N, 1024):
         est_g.add(np.full(min(1024, N - a), PHASES.index("waypoints")), {k: v[a:a + 1024] for k, v in sig.items()})
-    rg = est_g.solve()
-    cfg_x = M.FitConfig(wind_speeds=np.array([rg.wind_speed]), phi_grid=np.array([rg.phi]), d0=d0)
+    rg = est_g._grid_fit(np.asarray(wdir, float), ["waypoints"])
+    dv, dp = 0.02, 0.01  # finer than the last refinement level (0.03 m/s, 0.0125)
+    cfg_x = M.FitConfig(wind_speeds=rg.wind_speed + dv * np.array([-1., 0., 1.]),
+                        phi_grid=rg.phi + dp * np.array([-1., 0., 1.]), d0=d0)
     st_x = M.Statistics(cfg_x, wind_dir=np.asarray(wdir))
     for a in range(0, N, 1024):
         st_x.add(np.full(min(1024, N - a), PHASES.index("waypoints")), {k: v[a:a + 1024] for k, v in sig.items()})
-    rx = st_x.solve(weights=rg.weights)
-    check(f"fit: grid + refinement (Vw {rg.wind_speed:.3f}, phi {rg.phi:.3f}) == exact there", rg.theta_aero,
-          rx.theta_aero, 2e-3)
+    C, _, _ = st_x.scan(weights=rg.weights)
+    best = np.unravel_index(int(np.argmin(C)), C.shape)
+    ok = best == (1, 1)
+    print(f"{'ok' if ok else 'FAIL':4s} fit: grid + refinement (Vw {rg.wind_speed:.3f}, phi {rg.phi:.3f}) is the minimum of the exact cost "
+          f"+-{dv} m/s, +-{dp} (best at {best})")
+    if not ok:
+        fails.append("grid minimum")
 
 
 if __name__ == "__main__":
