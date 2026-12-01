@@ -42,7 +42,10 @@ tolerance, for the rest of the run. Cause, read from the firmware's integrator d
 - For this tailsitter the horizontal error along the heading ends up in the body z part. In the stall that part
   sits at exactly the vertical limit (`vert_max_iterm` = 50 cm/s, so 0.5 m/s*s times `vert_i`) for the whole run,
   while the horizontal part is far from its limit. Integration itself is running (never saturated, 1 ms steps).
-- The frame mapping was not traced in the code, only observed.
+- The frame mapping was not traced in the code, only observed. Traced later (2026-12): the frame was the full hover
+  attitude (`getHoverAttitudeQuaternion()`), tilted by 20 to 30 degrees into the wind, so part of the horizontal error
+  went into the vertical integrator. The integrator is now in NED, plus an optional horizontal one in the heading
+  frame (`position_horizontal_body_i`); the trajectory tracker (spin) uses both and no longer resets them.
 
 Raising `position_max_vertical_iterm` to 500 fixed the stalls at 3 m/s (finding 6). The default is unchanged
 (50), so other tailsitter profiles probably stall the same way until they set it.

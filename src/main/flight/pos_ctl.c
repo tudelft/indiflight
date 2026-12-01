@@ -52,7 +52,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 3);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 4);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -72,6 +72,8 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->vert_max_a_up = 500;
         p->vert_max_a_down = 500;
         p->vert_max_iterm = 50;
+        p->horz_body_i = 0;
+        p->horz_body_max_iterm = 100;
         p->yaw_p = 30;
         p->weathervane_p = 0;
         p->weathervane_min_v = 200;
@@ -275,6 +277,8 @@ void initPositionRuntime(void) {
     posRuntime.vert_max_a_up = p->vert_max_a_up * 0.01f;
     posRuntime.vert_max_a_down = p->vert_max_a_down * 0.01f;
     posRuntime.vert_max_iterm = p->vert_max_iterm * 0.01f;
+    posRuntime.horz_body_i = p->horz_body_i * 0.1f;
+    posRuntime.horz_body_max_iterm = p->horz_body_max_iterm * 0.01f;
     posRuntime.yaw_p = p->yaw_p * 0.1f;
     posRuntime.weathervane_p = p->weathervane_p * 0.1f;
     posRuntime.weathervane_min_v = p->weathervane_min_v * 0.01f;
@@ -310,11 +314,78 @@ fp_vector_t spfSpBodyFromPos = { .V.X = 0., .V.Y = 0., .V.Z = 1. };
 fp_vector_t rateSpBodyFromPos = { .V.X = 0., .V.Y = 0., .V.Z = 0. };
 
 // locals
-fp_vector_t velIErrorBody = {0};
+// Two integrators of the velocity error (m/s * s), used by position control and the trajectory tracker:
+// - velIErrorNed (x, y, z) in the inertial frame: rejects forces that are constant in NED, such as
+//   wind and a thrust/weight mismatch. Gains horz_i / vert_i, limits horz_max_iterm / vert_max_iterm.
+// - velIErrorHeading (x, y) in the heading frame (yawed with the craft, not tilted): rejects
+//   horizontal forces that are fixed to the craft, such as a tailsitter whose zero-tilt hover
+//   attitude does not give zero horizontal force. Gain horz_body_i, limit horz_body_max_iterm.
+// Without yaw rate both see the same error and share the correction by their gain ratio. When the
+// craft yaws (spin), what the heading integrator holds of a NED force rotates away and moves into the
+// NED integrator, slower for a smaller horz_body_i. Keep horz_body_i and its limit small.
+static fp_vector_t velIErrorNed = {0};
+static fp_vector_t velIErrorHeading = {0}; // z unused
+static bool accSpXYSaturated = true;
+static bool accSpZSaturated = true;
+
 void resetIterms(void) {
-    velIErrorBody.V.X = 0.f;
-    velIErrorBody.V.Y = 0.f;
-    velIErrorBody.V.Z = 0.f;
+    velIErrorNed.V.X = 0.f;
+    velIErrorNed.V.Y = 0.f;
+    velIErrorNed.V.Z = 0.f;
+    velIErrorHeading.V.X = 0.f;
+    velIErrorHeading.V.Y = 0.f;
+    velIErrorHeading.V.Z = 0.f;
+}
+
+// heading of the hover frame x axis (rad, NED). The hover frame tilts at most max_tilt, so x is never vertical
+static float hoverHeading(void) {
+    fp_quaternion_t q;
+    getHoverAttitudeQuaternion(&q);
+    return atan2_approx(2.f * (q.w * q.z + q.x * q.y), 1.f - 2.f * (q.y * q.y + q.z * q.z));
+}
+
+// Integrate the NED velocity error (setpoint - estimate) and return the acceleration setpoint
+// of both integrators in NED. Call once per loop; posSetItermSaturation() pauses the integration.
+fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current) {
+    const float psi = hoverHeading();
+    const float cPsi = cos_approx(psi);
+    const float sPsi = sin_approx(psi);
+
+    static timeUs_t lastCall = 0;
+    timeDelta_t delta = cmpTimeUs(current, lastCall);
+    if ((lastCall > 0) && (delta > 0) && (delta < 50000)) {
+        const float dt = delta * 1e-6f;
+        if (!accSpXYSaturated) {
+            velIErrorNed.V.X += dt * velErrorNed->V.X;
+            velIErrorNed.V.Y += dt * velErrorNed->V.Y;
+            // NED -> heading frame
+            velIErrorHeading.V.X += dt * ( cPsi * velErrorNed->V.X + sPsi * velErrorNed->V.Y);
+            velIErrorHeading.V.Y += dt * (-sPsi * velErrorNed->V.X + cPsi * velErrorNed->V.Y);
+        }
+        if (!accSpZSaturated) {
+            velIErrorNed.V.Z += dt * velErrorNed->V.Z;
+        }
+
+        VEC3_CONSTRAIN_XY_LENGTH(velIErrorNed, posRuntime.horz_max_iterm);
+        velIErrorNed.V.Z = constrainf(velIErrorNed.V.Z, -posRuntime.vert_max_iterm, posRuntime.vert_max_iterm);
+        VEC3_CONSTRAIN_XY_LENGTH(velIErrorHeading, posRuntime.horz_body_max_iterm);
+    }
+    lastCall = current;
+
+    // heading frame -> NED
+    const float accHeadingX = velIErrorHeading.V.X * posRuntime.horz_body_i;
+    const float accHeadingY = velIErrorHeading.V.Y * posRuntime.horz_body_i;
+    fp_vector_t acc;
+    acc.V.X = velIErrorNed.V.X * posRuntime.horz_i + cPsi * accHeadingX - sPsi * accHeadingY;
+    acc.V.Y = velIErrorNed.V.Y * posRuntime.horz_i + sPsi * accHeadingX + cPsi * accHeadingY;
+    acc.V.Z = velIErrorNed.V.Z * posRuntime.vert_i;
+    return acc;
+}
+
+// anti-windup: pause integration while the (unconstrained) acceleration setpoint exceeds the limits
+void posSetItermSaturation(const fp_vector_t *accSpNed) {
+    accSpXYSaturated = hypotf(accSpNed->V.X, accSpNed->V.Y) > posRuntime.horz_max_a;
+    accSpZSaturated = (accSpNed->V.Z < -posRuntime.vert_max_a_up) || (accSpNed->V.Z > posRuntime.vert_max_a_down);
 }
 
 void posArrestMotion(void) {
@@ -598,49 +669,15 @@ void posGetAccSpNed(timeUs_t current) {
 
     VEC3_SCALAR_MULT_ADD(velError, -1.0f, velEstNed);
 
-    // use quaternion attitude to decompose velocity error to body frame
-    fp_quaternion_t quat, iquat;
-    getHoverAttitudeQuaternion(&quat);
-    iquat = quat;
-    iquat.w = -iquat.w;
+    const fp_vector_t accI = posIntegralAccNed(&velError, current);
 
-    // rotate velError to body frame
-    fp_vector_t velErrorBody;
-    velErrorBody = velError;
-    rotate_vector_with_quaternion(&velErrorBody, &iquat);
-
-    static bool accSpXYSaturated = true;
-    static bool accSpZSaturated = true;
-    static timeUs_t lastCall = 0;
-    timeDelta_t delta = cmpTimeUs(current, lastCall);
-    if ((lastCall > 0) && (delta > 0) && (delta < 50000)) {
-        if (!accSpXYSaturated) {
-            velIErrorBody.V.X += delta * 1e-6f * velErrorBody.V.X;
-            velIErrorBody.V.Y += delta * 1e-6f * velErrorBody.V.Y;
-        }
-
-        if (!accSpZSaturated) {
-            velIErrorBody.V.Z += delta * 1e-6f * velErrorBody.V.Z;
-        }
-
-        VEC3_CONSTRAIN_XY_LENGTH(velIErrorBody, posRuntime.horz_max_iterm);
-        velIErrorBody.V.Z = constrainf(velIErrorBody.V.Z, -posRuntime.vert_max_iterm, posRuntime.vert_max_iterm);
-    }
-    lastCall = current;
-
-    // acceleration setpoint = velGains * velError
-    fp_vector_t velIError;
-    velIError = velIErrorBody;
-    rotate_vector_with_quaternion(&velIError, &quat);
-
-    accSpNedFromPos.V.X = velError.V.X * posRuntime.horz_d  +  velIError.V.X * posRuntime.horz_i;
-    accSpNedFromPos.V.Y = velError.V.Y * posRuntime.horz_d  +  velIError.V.Y * posRuntime.horz_i;
-    accSpNedFromPos.V.Z = velError.V.Z * posRuntime.vert_d  +  velIError.V.Z * posRuntime.vert_i;
+    accSpNedFromPos.V.X = velError.V.X * posRuntime.horz_d  +  accI.V.X;
+    accSpNedFromPos.V.Y = velError.V.Y * posRuntime.horz_d  +  accI.V.Y;
+    accSpNedFromPos.V.Z = velError.V.Z * posRuntime.vert_d  +  accI.V.Z;
 
     // limit such that max acceleration likely results in bank angle below 40 deg
     // but log if acceleration saturated, so we can pause error integration
-    accSpXYSaturated = VEC3_XY_LENGTH(accSpNedFromPos) > posRuntime.horz_max_a;
-    accSpZSaturated = (accSpNedFromPos.V.Z < -posRuntime.vert_max_a_up) || (accSpNedFromPos.V.Z > posRuntime.vert_max_a_down);
+    posSetItermSaturation(&accSpNedFromPos);
 
     VEC3_CONSTRAIN_XY_LENGTH(accSpNedFromPos, posRuntime.horz_max_a);
     accSpNedFromPos.V.Z = constrainf(accSpNedFromPos.V.Z, -posRuntime.vert_max_a_up, posRuntime.vert_max_a_down);

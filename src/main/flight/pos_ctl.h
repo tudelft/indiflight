@@ -59,7 +59,9 @@ typedef struct positionProfile_s {
     uint8_t waypoints_into_wind;  // bool: turn the waypoint plan so its headwind legs point into the estimated wind (needs a valid wind estimate)
     // --- inaccessible from CLI / dump files for now (the iterm limits: see position_max_horizontal_iterm and position_max_vertical_iterm)
     uint16_t vert_max_iterm; // cm/s, integral of the velocity error (times s). Also limits the body z integral, see position_max_vertical_iterm
-    uint16_t horz_max_iterm; // cm/s, integral of the velocity error (times s)
+    uint16_t horz_max_iterm; // cm/s, integral of the velocity error (times s), NED integrator
+    uint8_t horz_body_i;           // m/s/s per m/s * s * 10: horizontal integrator in the heading frame (craft-fixed forces), see pos_ctl.c
+    uint16_t horz_body_max_iterm;  // cm/s, limit of the heading frame integrator
 } positionProfile_t;
 
 typedef struct positionWaypoint_s {
@@ -78,6 +80,8 @@ typedef struct positionRuntime_s {
     float horz_max_a; // m/s/s
     float max_tilt;   // rad
     float horz_max_iterm; // m/s
+    float horz_body_i; // m/s/s per m/s * s
+    float horz_body_max_iterm; // m/s
     float vert_p; // m/s/s per m
     float vert_i; // m/s/s per m/s * s
     float vert_d; // m/s/s per m/s
@@ -115,6 +119,8 @@ extern fp_vector_t spfSpBodyFromPos;
 extern fp_vector_t rateSpBodyFromPos;
 
 void resetIterms();
+fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current);
+void posSetItermSaturation(const fp_vector_t *accSpNed);
 void posArrestMotion();
 void posArrestZMotionOnly();
 void updatePosCtl(timeUs_t current);

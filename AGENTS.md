@@ -77,6 +77,14 @@ attitude/thrust/rate setpoints is selected per position profile with
   model (`PHI`, `K`, `n`) is hardcoded for the DarkO tailsitter. Default with
   `INDI_IS_TAILSITTER` or `LEARNER_IS_TAILSITTER`.
 
+The velocity error has two integrators (`posIntegralAccNed()`), shared by
+`posGetAccSpNed()` and the trajectory tracker (also in spin mode), and kept
+when the tracker stops: one in NED (`position_horizontal_i`/`vertical_i`, for
+wind and thrust mismatch) and a horizontal one in the heading frame
+(`position_horizontal_body_i`, default 0, for craft-fixed forces). Without yaw
+rate they share the correction by their gain ratio; while spinning, a NED
+force ends up in the NED one.
+
 New mappings get a file `pos_att_<name>.c`, a prototype in `flight/pos_att.h`,
 a `position_attitude_mapping_t` value with a matching entry in
 `lookupTablePositionAttitudeMapping` (`cli/settings.c`), a case in
