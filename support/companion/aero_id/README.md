@@ -196,48 +196,21 @@ Measured on a PC, with the SIL flights above (70 to 110 s at 250 Hz), through `b
 
 ## End-to-end simulation test
 
-Run on 2026-12-01 (accelerometer `accSmooth`, 2-D vertex), 9 SIL flights, each fitted in the four wind modes (default options otherwise; `direction` on branch `aero-id-direction`, single-threaded BLAS like the others). Against `accADCafterRpm` (2026-11-30) the lift terms moved by at most 0.6 % (Cxu) and 0.9 % (Czu): the SIL has no motor vibration to alias. On the real LOG00048 the switch matters (force R² 0.36–0.41 → 0.87–0.98, see `support/LogAnalysis/aeroModelComparison.md`). Winds are limited to 3 m/s for now: at 4 to 5 m/s the onboard wind estimator was up to 6.6° off or never valid, and the flights with learning climbed away (see `support/simulation/windWaypointFindings.md`).
-
-```sh
-O=obj/aero_id_ablation
-# A: throw, learner probing, spin both ways, waypoints     B: ground takeoff, 20 s hover, spin, waypoints
-# C: ground takeoff, 20 s hover, waypoints (no spin)
-python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --jobs 3 --refly \
-    --sim-args="--throw --learn" --out $O/A_throw_learn_spin            # B: "--hover-time 20", C: "--hover-time 20 --spin-dirs none"
-# then on the same logs (no --refly), per mode (direction is the default: --tag direction_b, no --aero-id-args):
-python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --aero-id-args="--wind-mode spin" --tag spin_b --out $O/A_throw_learn_spin
-python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --true-wind --tag fixed_b --out $O/A_throw_learn_spin
-python support/LogAnalysis/aeroIdAblation.py $O --modes direction global spin fixed --suffix _b   # the full table (also Cmq, Cnr, psi lift, Phi_rot[0,0])
-```
+`support/LogAnalysis/aeroIdAblation.md` has the write-up, the commands to reproduce it and the full
+table. It covers 9 SIL flights (throw + prober + spin, takeoff + spin, takeoff without a spin;
+no wind, 3 m/s from the W, 2.83 m/s from the NE), each fitted in every wind mode and checked against
+the simulated craft.
 
 **What runs.**
 - The DarkO SIL flies `windSpinTailsitterSim.py ... --waypoints`. Its blackbox log is cut into the serial packets of `blackbox_serial_packets`, decoded by `bbstream_cli` and piped into aero_id, as on the companion.
 - The final fit is compared with the simulated `TailsitterPhi`: phi 0.330, Cxu 0.3106, Czu 0.04148, d0 (−0.362, −0.154), lift direction 0°.
-- 21,000 to 32,000 samples per flight. `fixed` gets the simulated wind.
 
-| scenario | mode | Cxu err (0 / W / NE) | dir. err (W / NE) | speed err m/s (W / NE) | phi (0 / W / NE) | final fit s (PC) |
-|---|---|---|---|---|---|---|
-| A throw, prober, spin | direction | −1.6 / −1.0 / −1.3 % | 0.2 / 0.5° | −0.00 / +0.00 | 0.335 / 0.312 / 0.317 | 0.17–0.24 |
-| A throw, prober, spin | global | −1.6 / −0.9 / −1.3 % | 0.0 / 0.2° | −0.00 / +0.00 | 0.330 / 0.311 / 0.315 | 3.8–5.4 |
-| A throw, prober, spin | spin | −1.6 / −5.7 / −5.1 % | 0.2 / 0.1° | +0.10 / +0.09 | 0.330 / 0.374 / 0.348 | 1.3–1.6 |
-| A throw, prober, spin | fixed | −1.6 / −1.1 / −1.1 % | – | – | 0.330 / 0.327 / 0.322 | 0.2 |
-| B takeoff, spin | direction | −1.9 / −0.8 / −0.8 % | 0.2 / 0.3° | −0.01 / −0.01 | 0.332 / 0.339 / 0.345 | 0.20–0.24 |
-| B takeoff, spin | global | −1.5 / −0.8 / −0.8 % | 0.1 / 0.2° | −0.01 / −0.01 | 0.314 / 0.339 / 0.346 | 3.9–5.9 |
-| B takeoff, spin | spin | −1.5 / −0.5 / −3.2 % | 0.0 / 0.1° | −0.02 / +0.04 | 0.314 / 0.341 / 0.360 | 1.5–1.7 |
-| B takeoff, spin | fixed | −1.5 / −1.3 / −1.4 % | – | – | 0.314 / 0.346 / 0.348 | 0.2–0.3 |
-| C takeoff, no spin | global | −1.7 / −2.0 / −0.3 % | 0.5 / 0.0° | +0.02 / −0.02 | 0.321 / 0.314 / 0.347 | 1.8–3.8 |
-| C takeoff, no spin | spin | = global (no spin phase) | | | | |
-| C takeoff, no spin | direction | = global (no onboard estimate without a spin: falls back to the global search) | | | | 1.7–3.1 |
-| C takeoff, no spin | fixed | −1.7 / −1.2 / −1.1 % | – | – | 0.321 / 0.311 / 0.347 | 0.2 |
-
-- **`direction`** (the default) is as accurate as `global` with a spin: the onboard direction is 0.2 to 0.5° off, Cxu within 0.4 % of `global`'s, at 0.2 s instead of 4 to 6 s after the flight. Without a spin it is `global`.
-- **`global`** is the most accurate: direction within 0.5°, wind speed within 0.02 m/s, Cxu −0.3 to −2.0 %, with or without spin.
-- **`spin`** gets the direction right, but the wind speed only to +0.10 m/s, and Cxu then 3 to 5.7 % low. In the spin the airspeed is the wind speed all the time, so the wind speed trades off against the scale of Phi.
-- **`fixed`** (the true wind) leaves Cxu 1.1 to 1.7 % low. That is the bias of the rest of the pipeline (likely the causal 10 Hz filter and the backward differences, not checked). `global` comes out closer than that, because its wind speed absorbs part of it.
-- **In every mode**, d0 is within 0.006 rad, Cmq −1 to −7 %, Cnr −5 to −10 %, and the lift direction from Phi[:2,:2] within 0.1° of 0.
-- **The 2-D vertex** (against parabolas per axis and interpolated Gram matrices) moved Cxu by at most 0.3 % and phi up to 0.012 closer to the truth; on the 3 m/s log the result is now the minimum of the exact cost, which it was not before (`test_aero_id.py`).
-- **The ground check** is not covered: the SIL log starts about 2 s after arming, already climbing. The selftest covers it.
-- **What this does not show:** the simulated craft has exactly this model's structure, its wind is constant, and its velocity estimate is good. On a real craft, unmodelled aerodynamics, gusts and the velocity estimate add errors that are not in these numbers.
+**Results (2026-12-01):**
+- **`direction` (default):** with a spin it is as accurate as `global` (Cxu −0.8 to −2.1 %, onboard direction within 0.2°) and takes 0.16 to 0.24 s after the flight instead of 1.7 to 3.8 s. Without a spin it is `global`.
+- **`spin`:** its wind speed comes from the spin alone and can be off (+0.05 m/s, Cxu −3.5 % in one flight).
+- **`fixed`:** with the true wind, Cxu is 1.1 to 1.7 % low. That is the bias of the rest of the pipeline.
+- **All modes:** d0 is within 0.006 rad and the lift direction within 0.11°.
+- **Not covered:** the ground check (the SIL log starts after arming, already climbing; the selftest covers it), and a real craft's unmodelled aerodynamics, gusts and velocity estimate.
 
 ## Not done yet
 

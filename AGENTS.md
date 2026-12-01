@@ -141,10 +141,12 @@ python3 support/companion/aero_id/selftest.py           # numpy only, also on th
 python support/companion/aero_id/test_aero_id.py LOG.BFL --wind 0 3 0   # vs the reference code
 python support/companion/aero_id/sim_aero_id.py --winds "0,3,0;2,2,0"   # SIL end to end vs truth
 python support/companion/aero_id/sim_aero_id.py --winds "0,3,0" --sim-args="--hover-time 20"  # ground takeoff, spin, no prober
-python support/LogAnalysis/aeroIdAblation.py obj/aero_id_ablation   # table of the modes (sim_aero_id --tag MODE)
+python support/LogAnalysis/aeroIdAblation.py obj/aero_id_ablation_c   # table of the modes (sim_aero_id --tag MODE)
 ```
 
-`test_aero_id.py` needs a SIL log from `windSpinTailsitterSim.py --throw --learn --waypoints`.
+`test_aero_id.py` needs a SIL log from `windSpinTailsitterSim.py --throw --learn --waypoints`. The
+ablation of the wind modes (9 flights, all modes, against the truth) with its commands and results is
+`support/LogAnalysis/aeroIdAblation.md`; rerun it when the fit or the wind handling changes.
 Deploy with the cross-compiler container like bbstream (`--wd=support/companion/aero_id`).
 
 ## Adding or modifying a blackbox log signal
