@@ -36,6 +36,14 @@ typedef enum {
     POSITION_ATTITUDE_MAPPING_DF,       // differential flatness, Tal (2022), tailsitter model (pos_att_df.c)
 } position_attitude_mapping_t;
 
+typedef enum {
+    POSITION_INTEGRAL_FRAME_BODY = 0,   // one integrator in the tilted hover frame, as before 2026-12 (pos_ctl.c)
+    POSITION_INTEGRAL_FRAME_NED,        // one integrator in NED
+    POSITION_INTEGRAL_FRAME_NED_HEADING, // NED integrator plus a horizontal heading-frame one (horz_body_i)
+} position_integral_frame_t;
+
+#define POSITION_DF_MAX_ACT 8 // actuators in the DF thrust model (position_df_k)
+
 typedef struct positionProfile_s {
     uint8_t horz_p; // m/s/s per m * 10
     uint8_t horz_i; // m/s/s per m/s * s  * 10
@@ -62,6 +70,10 @@ typedef struct positionProfile_s {
     uint16_t horz_max_iterm; // cm/s, integral of the velocity error (times s), NED integrator
     uint8_t horz_body_i;           // m/s/s per m/s * s * 10: horizontal integrator in the heading frame (craft-fixed forces), see pos_ctl.c
     uint16_t horz_body_max_iterm;  // cm/s, limit of the heading frame integrator
+    uint8_t integral_frame;        // position_integral_frame_t
+    // DF craft model (pos_att_df.c), per mass, so the absolute mass is not needed:
+    int16_t df_phi[9];                     // 1/m * 1e4: aero model, row major 3x3 in the hover frame (spf = -|v| * PHI * v_body)
+    uint16_t df_k[POSITION_DF_MAX_ACT];    // (m/s^2)/(rad/s)^2 * 1e9: thrust per omega^2 of each actuator along -z of the hover frame, 0 = not a thrust source. Set by the learner
 } positionProfile_t;
 
 typedef struct positionWaypoint_s {
@@ -82,6 +94,9 @@ typedef struct positionRuntime_s {
     float horz_max_iterm; // m/s
     float horz_body_i; // m/s/s per m/s * s
     float horz_body_max_iterm; // m/s
+    position_integral_frame_t integral_frame;
+    float df_phi[3][3]; // 1/m
+    float df_k[POSITION_DF_MAX_ACT]; // (m/s^2)/(rad/s)^2
     float vert_p; // m/s/s per m
     float vert_i; // m/s/s per m/s * s
     float vert_d; // m/s/s per m/s

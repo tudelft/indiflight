@@ -402,8 +402,9 @@ set position_max_horizontal_speed = 1500
 set position_max_horizontal_accel = 1200
 set position_max_horizontal_iterm = 1000   # cm/s, limit of the integrated velocity error (times s)
 set position_max_vertical_iterm = 500   # cm/s. Was needed while the integral was in the tilted body frame (horizontal error leaked into z)
-set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (horizontal_i is in NED, for wind)
+set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (with position_integral_frame = NED_HEADING)
 set position_max_horizontal_body_iterm = 100
+set position_integral_frame = BODY   # BODY: integral in the tilted hover frame, as before 2026-12. NED: in NED, NED_HEADING: plus heading frame (position_horizontal_body_i); kept through the trajectory tracker. Off with DF
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
@@ -414,6 +415,8 @@ set position_max_tilt = 45
 set position_yaw_p = 50
 set position_use_thrust_attenuation = 1
 set position_attitude_mapping = NDI    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
+set position_df_phi = 0,0,0,0,0,0,0,0,0   # DF aero model per mass, 1/m * 1e4, 3x3 row major. 0: no model, the incremental term carries the aero forces
+set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
 set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 
 
@@ -440,8 +443,9 @@ set position_max_horizontal_speed = 1500
 set position_max_horizontal_accel = 1200
 set position_max_horizontal_iterm = 1000
 set position_max_vertical_iterm = 500
-set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (horizontal_i is in NED, for wind)
+set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (with position_integral_frame = NED_HEADING)
 set position_max_horizontal_body_iterm = 100
+set position_integral_frame = BODY
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
@@ -452,6 +456,8 @@ set position_max_tilt = 45
 set position_weathervane_p = 0
 set position_use_thrust_attenuation = 1
 set position_attitude_mapping = NDI    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
+set position_df_phi = 0,0,0,0,0,0,0,0,0   # DF aero model per mass, 1/m * 1e4, 3x3 row major. 0: no model, the incremental term carries the aero forces
+set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
 set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 
 

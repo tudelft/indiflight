@@ -73,17 +73,24 @@ attitude/thrust/rate setpoints is selected per position profile with
 
 - `NDI`  `flight/pos_att_ndi.c`: multirotor dynamic inversion (default).
 - `INDI` `flight/pos_att_indi.c`: incremental with yaw constraint, hybrids, untested.
-- `DF`   `flight/pos_att_df.c`: differential flatness, Tal (2022). Its craft
-  model (`PHI`, `K`, `n`) is hardcoded for the DarkO tailsitter. Default with
-  `INDI_IS_TAILSITTER` or `LEARNER_IS_TAILSITTER`.
+- `DF`   `flight/pos_att_df.c`: differential flatness, Tal (2022), incremental
+  (measured minus modelled force at 3 Hz). Its craft model is in the position
+  profile, per mass: `position_df_phi` (aero, 0 = none) and `position_df_k`
+  (thrust per omega^2 per actuator, set by the learner from the spf RLS in
+  `updateLearnedParameters()`). Defaults are the old DarkO values. Default
+  mapping with `INDI_IS_TAILSITTER` or `LEARNER_IS_TAILSITTER`.
 
-The velocity error has two integrators (`posIntegralAccNed()`), shared by
-`posGetAccSpNed()` and the trajectory tracker (also in spin mode), and kept
-when the tracker stops: one in NED (`position_horizontal_i`/`vertical_i`, for
-wind and thrust mismatch) and a horizontal one in the heading frame
-(`position_horizontal_body_i`, default 0, for craft-fixed forces). Without yaw
-rate they share the correction by their gain ratio; while spinning, a NED
-force ends up in the NED one.
+The integral of the velocity error (`posIntegralAccNed()`) is shared by
+`posGetAccSpNed()` and the trajectory tracker (also in spin mode); the tracker
+also takes its P and D gains from the position profile. `position_integral_frame`:
+`BODY` (default, all profiles) is the integrator from before 2026-12, in the
+tilted hover frame, reset when the tracker stops. `NED` is one in NED
+(`position_horizontal_i`/`vertical_i`, wind and thrust mismatch), `NED_HEADING`
+adds a horizontal one in the heading frame (`position_horizontal_body_i`,
+craft-fixed forces); both are kept when the tracker stops. Without yaw rate the
+two share the correction by their gain ratio; while spinning, a NED force ends
+up in the NED one. With `position_attitude_mapping = DF` the integral is off
+(DF is incremental), whatever the gains.
 
 New mappings get a file `pos_att_<name>.c`, a prototype in `flight/pos_att.h`,
 a `position_attitude_mapping_t` value with a matching entry in

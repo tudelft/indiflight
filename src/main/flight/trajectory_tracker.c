@@ -69,8 +69,6 @@ float tt_time = 0.0f;
 timeUs_t last = 0;
 
 // gains
-float tt_pos_gain = 1.5; //1.5;
-float tt_vel_gain = 2.5; //2.5;
 // float tt_yaw_gain = 1.0;
 
 // yaw rate change per keypress in spin mode, rad/s: one +-0.5 key step is 2*pi/100 rad/s, so 10 presses give 10 s per turn
@@ -303,7 +301,11 @@ void stopTrajectoryTracker(void) {
     tt_active = false;
     tt_recovery_active = false;
 
-    // the I terms are kept: the tracker uses the same integrators as position control
+    // the tracker uses the same integrators as position control. In the NED frames they are kept,
+    // with position_integral_frame = BODY they are reset, as before 2026-12
+    if (posRuntime.integral_frame == POSITION_INTEGRAL_FRAME_BODY) {
+        resetIterms();
+    }
 }
 
 void updateTrajectoryTracker(timeUs_t current) {
@@ -339,17 +341,21 @@ void updateTrajectoryTracker(timeUs_t current) {
         float z_error = tt_pos_ref[2] - posEstNed.V.Z;
 
         // vel setpoint
-        float vx_sp = tt_vel_ref[0] + tt_pos_gain*x_error;
-        float vy_sp = tt_vel_ref[1] + tt_pos_gain*y_error;
-        float vz_sp = tt_vel_ref[2] + tt_pos_gain*z_error;
+        // gains of the position profile, as in posGetVelSpNedFromPosSp() / posGetAccSpNed()
+        // (cascaded P / D emulates the parallel PD); were hardcoded 1.5 and 2.5 for all axes
+        const float horzPosGain = posRuntime.horz_p / posRuntime.horz_d;
+        const float vertPosGain = posRuntime.vert_p / posRuntime.vert_d;
+        float vx_sp = tt_vel_ref[0] + horzPosGain*x_error;
+        float vy_sp = tt_vel_ref[1] + horzPosGain*y_error;
+        float vz_sp = tt_vel_ref[2] + vertPosGain*z_error;
 
         // acc setpoint, with the integrators of pos_ctl.c (wind and craft-fixed forces), so that
         // they carry over between position hold, the tracker (spin) and back
         const fp_vector_t velError = { .V.X = vx_sp - velEstNed.V.X, .V.Y = vy_sp - velEstNed.V.Y, .V.Z = vz_sp - velEstNed.V.Z };
         const fp_vector_t accI = posIntegralAccNed(&velError, current);
-        tt_acc_sp[0] = tt_acc_ref[0] + tt_vel_gain*velError.V.X + accI.V.X;
-        tt_acc_sp[1] = tt_acc_ref[1] + tt_vel_gain*velError.V.Y + accI.V.Y;
-        tt_acc_sp[2] = tt_acc_ref[2] + tt_vel_gain*velError.V.Z + accI.V.Z;
+        tt_acc_sp[0] = tt_acc_ref[0] + posRuntime.horz_d*velError.V.X + accI.V.X;
+        tt_acc_sp[1] = tt_acc_ref[1] + posRuntime.horz_d*velError.V.Y + accI.V.Y;
+        tt_acc_sp[2] = tt_acc_ref[2] + posRuntime.vert_d*velError.V.Z + accI.V.Z;
 
         // overwrite accSpNedFromPos and rateSpBodyFromPos (from pos_ctl.c)
         accSpNedFromPos.V.X = tt_acc_sp[0];

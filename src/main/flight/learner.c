@@ -1492,6 +1492,26 @@ void updateLearnedParameters(indiProfile_t* indi, positionProfile_t* pos) {
     }
 #endif // LEARNER_IS_TAILSITTER
 
+    // DF thrust model (position_df_k, pos_att_df.c): thrust per omega^2 per mass of each selected
+    // motor along the hover thrust axis (-z). The spf RLS regressor is 1e-5 omega^2 (or its
+    // increment) and its output 10 spf, so x[m] * 1e-6 is (m/s^2)/(rad/s)^2, in the IMU frame.
+    // Same packed motor order as initLearnerRls.
+    {
+        for (int act = 0; act < POSITION_DF_MAX_ACT; act++) {
+            pos->df_k[act] = 0;
+        }
+        int m = 0;
+        for (int act = 0; act < MIN(indiRun.actNum, POSITION_DF_MAX_ACT); act++) {
+            if (!(config->actMask & (1 << act)) || (indiRun.actType[act] != INDI_ACT_TYPE_MOTOR)) {
+                continue;
+            }
+            fp_vector_t kImu = { .V.X = 1e-6f * fxRls[0].x[m], .V.Y = 1e-6f * fxRls[1].x[m], .V.Z = 1e-6f * fxRls[2].x[m] };
+            rotate_vector_with_rotationMatrix(&kImu, &imu_to_hoverR);
+            pos->df_k[act] = (uint16_t) constrainf(-kImu.V.Z * 1e9f, 0.f, 65535.f);
+            m++;
+        }
+    }
+
     // indi->imuSyncLp2Hz = 15; // lord knows
     // indi->wlsWv[0] = 1;
     // indi->wlsWv[1] = 1;

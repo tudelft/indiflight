@@ -385,6 +385,7 @@ set position_max_horizontal_iterm = 500
 set position_max_vertical_iterm = 50
 set position_horizontal_body_i = 0
 set position_max_horizontal_body_iterm = 100
+set position_integral_frame = BODY
 set position_max_upwards_speed = 250
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
@@ -395,6 +396,8 @@ set position_max_tilt = 45
 set position_yaw_p = 50
 set position_use_thrust_attenuation = 1
 set position_attitude_mapping = DF    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
+set position_df_phi = 4429,0,0,0,0,0,0,0,664
+set position_df_k = 2019,2019,0,0,0,0,0,0
 set position_waypoints_into_wind = 0   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 
 
@@ -416,6 +419,7 @@ set position_max_horizontal_iterm = 500
 set position_max_vertical_iterm = 50
 set position_horizontal_body_i = 0
 set position_max_horizontal_body_iterm = 100
+set position_integral_frame = BODY
 set position_max_tilt = 40
 # set position_vertical_p = 63
 # set position_vertical_i = 4
@@ -428,6 +432,8 @@ set position_max_downwards_accel = 500
 set position_weathervane_p = 0
 set position_use_thrust_attenuation = 1
 set position_attitude_mapping = DF    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
+set position_df_phi = 4429,0,0,0,0,0,0,0,664
+set position_df_k = 2019,2019,0,0,0,0,0,0
 set position_waypoints_into_wind = 0   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 
 

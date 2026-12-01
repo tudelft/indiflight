@@ -52,7 +52,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 4);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 6);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -74,6 +74,18 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->vert_max_iterm = 50;
         p->horz_body_i = 0;
         p->horz_body_max_iterm = 100;
+        p->integral_frame = POSITION_INTEGRAL_FRAME_BODY;
+        // DF model of the DarkO (was hardcoded in pos_att_df.c): PHI / 0.7 kg, k = 1.413e-6 / 0.7 kg on motors 0 and 1
+        for (int j = 0; j < 9; j++) {
+            p->df_phi[j] = 0;
+        }
+        p->df_phi[0] = 4429; // 0.31 / 0.7
+        p->df_phi[8] = 664;  // 0.0465 / 0.7
+        for (int j = 0; j < POSITION_DF_MAX_ACT; j++) {
+            p->df_k[j] = 0;
+        }
+        p->df_k[0] = 2019;
+        p->df_k[1] = 2019;
         p->yaw_p = 30;
         p->weathervane_p = 0;
         p->weathervane_min_v = 200;
@@ -279,6 +291,17 @@ void initPositionRuntime(void) {
     posRuntime.vert_max_iterm = p->vert_max_iterm * 0.01f;
     posRuntime.horz_body_i = p->horz_body_i * 0.1f;
     posRuntime.horz_body_max_iterm = p->horz_body_max_iterm * 0.01f;
+    const position_integral_frame_t frame = (position_integral_frame_t) p->integral_frame;
+    if (frame != posRuntime.integral_frame) {
+        resetIterms(); // the integrators of the other frame are stale
+    }
+    posRuntime.integral_frame = frame;
+    for (int j = 0; j < 9; j++) {
+        posRuntime.df_phi[j / 3][j % 3] = p->df_phi[j] * 1e-4f;
+    }
+    for (int j = 0; j < POSITION_DF_MAX_ACT; j++) {
+        posRuntime.df_k[j] = p->df_k[j] * 1e-9f;
+    }
     posRuntime.yaw_p = p->yaw_p * 0.1f;
     posRuntime.weathervane_p = p->weathervane_p * 0.1f;
     posRuntime.weathervane_min_v = p->weathervane_min_v * 0.01f;
@@ -314,7 +337,13 @@ fp_vector_t spfSpBodyFromPos = { .V.X = 0., .V.Y = 0., .V.Z = 1. };
 fp_vector_t rateSpBodyFromPos = { .V.X = 0., .V.Y = 0., .V.Z = 0. };
 
 // locals
-// Two integrators of the velocity error (m/s * s), used by position control and the trajectory tracker:
+// The integral of the velocity error (m/s * s) is used by position control and the trajectory
+// tracker. position_integral_frame selects how:
+// BODY (the behaviour before 2026-12): one integrator in the hover attitude frame, tilted with the
+//   craft. Gains horz_i (x, y) and vert_i (z), applied after rotating back to NED. With tilt, horizontal
+//   error leaks into the z integrator, and it rotates with the craft when it yaws (spin). The
+//   trajectory tracker resets it when it stops.
+// NED: one integrator in NED (the first below), NED_HEADING: both below. Kept when the tracker stops:
 // - velIErrorNed (x, y, z) in the inertial frame: rejects forces that are constant in NED, such as
 //   wind and a thrust/weight mismatch. Gains horz_i / vert_i, limits horz_max_iterm / vert_max_iterm.
 // - velIErrorHeading (x, y) in the heading frame (yawed with the craft, not tilted): rejects
@@ -325,6 +354,7 @@ fp_vector_t rateSpBodyFromPos = { .V.X = 0., .V.Y = 0., .V.Z = 0. };
 // NED integrator, slower for a smaller horz_body_i. Keep horz_body_i and its limit small.
 static fp_vector_t velIErrorNed = {0};
 static fp_vector_t velIErrorHeading = {0}; // z unused
+static fp_vector_t velIErrorBody = {0}; // position_integral_frame = BODY
 static bool accSpXYSaturated = true;
 static bool accSpZSaturated = true;
 
@@ -335,6 +365,9 @@ void resetIterms(void) {
     velIErrorHeading.V.X = 0.f;
     velIErrorHeading.V.Y = 0.f;
     velIErrorHeading.V.Z = 0.f;
+    velIErrorBody.V.X = 0.f;
+    velIErrorBody.V.Y = 0.f;
+    velIErrorBody.V.Z = 0.f;
 }
 
 // heading of the hover frame x axis (rad, NED). The hover frame tilts at most max_tilt, so x is never vertical
@@ -344,10 +377,55 @@ static float hoverHeading(void) {
     return atan2_approx(2.f * (q.w * q.z + q.x * q.y), 1.f - 2.f * (q.y * q.y + q.z * q.z));
 }
 
+// position_integral_frame = BODY: the integrator as it was before 2026-12
+static fp_vector_t posIntegralAccNedBody(const fp_vector_t *velErrorNed, timeUs_t current) {
+    fp_quaternion_t quat, iquat;
+    getHoverAttitudeQuaternion(&quat);
+    iquat = quat;
+    iquat.w = -iquat.w;
+
+    fp_vector_t velErrorBody = *velErrorNed;
+    rotate_vector_with_quaternion(&velErrorBody, &iquat);
+
+    static timeUs_t lastCall = 0;
+    timeDelta_t delta = cmpTimeUs(current, lastCall);
+    if ((lastCall > 0) && (delta > 0) && (delta < 50000)) {
+        if (!accSpXYSaturated) {
+            velIErrorBody.V.X += delta * 1e-6f * velErrorBody.V.X;
+            velIErrorBody.V.Y += delta * 1e-6f * velErrorBody.V.Y;
+        }
+        if (!accSpZSaturated) {
+            velIErrorBody.V.Z += delta * 1e-6f * velErrorBody.V.Z;
+        }
+        VEC3_CONSTRAIN_XY_LENGTH(velIErrorBody, posRuntime.horz_max_iterm);
+        velIErrorBody.V.Z = constrainf(velIErrorBody.V.Z, -posRuntime.vert_max_iterm, posRuntime.vert_max_iterm);
+    }
+    lastCall = current;
+
+    fp_vector_t velIError = velIErrorBody;
+    rotate_vector_with_quaternion(&velIError, &quat);
+    fp_vector_t acc;
+    acc.V.X = velIError.V.X * posRuntime.horz_i;
+    acc.V.Y = velIError.V.Y * posRuntime.horz_i;
+    acc.V.Z = velIError.V.Z * posRuntime.vert_i;
+    return acc;
+}
+
 // Integrate the NED velocity error (setpoint - estimate) and return the acceleration setpoint
-// of both integrators in NED. Call once per loop; posSetItermSaturation() pauses the integration.
+// of the integrators in NED. Call once per loop; posSetItermSaturation() pauses the integration.
 fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current) {
-    const float psi = hoverHeading();
+    if (posRuntime.attitude_mapping == POSITION_ATTITUDE_MAPPING_DF) {
+        // DF is incremental (measured minus modelled force): it rejects constant forces itself, so no integral
+        resetIterms();
+        const fp_vector_t zero = { .V.X = 0.f, .V.Y = 0.f, .V.Z = 0.f };
+        return zero;
+    }
+    if (posRuntime.integral_frame == POSITION_INTEGRAL_FRAME_BODY) {
+        return posIntegralAccNedBody(velErrorNed, current);
+    }
+
+    const bool useHeading = (posRuntime.integral_frame == POSITION_INTEGRAL_FRAME_NED_HEADING);
+    const float psi = useHeading ? hoverHeading() : 0.f;
     const float cPsi = cos_approx(psi);
     const float sPsi = sin_approx(psi);
 
@@ -358,9 +436,11 @@ fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current) 
         if (!accSpXYSaturated) {
             velIErrorNed.V.X += dt * velErrorNed->V.X;
             velIErrorNed.V.Y += dt * velErrorNed->V.Y;
-            // NED -> heading frame
-            velIErrorHeading.V.X += dt * ( cPsi * velErrorNed->V.X + sPsi * velErrorNed->V.Y);
-            velIErrorHeading.V.Y += dt * (-sPsi * velErrorNed->V.X + cPsi * velErrorNed->V.Y);
+            if (useHeading) {
+                // NED -> heading frame
+                velIErrorHeading.V.X += dt * ( cPsi * velErrorNed->V.X + sPsi * velErrorNed->V.Y);
+                velIErrorHeading.V.Y += dt * (-sPsi * velErrorNed->V.X + cPsi * velErrorNed->V.Y);
+            }
         }
         if (!accSpZSaturated) {
             velIErrorNed.V.Z += dt * velErrorNed->V.Z;
@@ -373,8 +453,9 @@ fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current) 
     lastCall = current;
 
     // heading frame -> NED
-    const float accHeadingX = velIErrorHeading.V.X * posRuntime.horz_body_i;
-    const float accHeadingY = velIErrorHeading.V.Y * posRuntime.horz_body_i;
+    const float headingI = useHeading ? posRuntime.horz_body_i : 0.f;
+    const float accHeadingX = velIErrorHeading.V.X * headingI;
+    const float accHeadingY = velIErrorHeading.V.Y * headingI;
     fp_vector_t acc;
     acc.V.X = velIErrorNed.V.X * posRuntime.horz_i + cPsi * accHeadingX - sPsi * accHeadingY;
     acc.V.Y = velIErrorNed.V.Y * posRuntime.horz_i + sPsi * accHeadingX + cPsi * accHeadingY;

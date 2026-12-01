@@ -1,8 +1,9 @@
 /*
  * Position control: acceleration setpoint to attitude and thrust setpoints by
  * differential flatness with an aerodynamic model, Tal (2022), for
- * tailsitters (position_attitude_mapping = DF). The craft model (PHI, K, n)
- * in posGetAttSpNedAndSpfSpBody_DF is hardcoded for the DarkO tailsitter.
+ * tailsitters (position_attitude_mapping = DF). The craft model is in the
+ * position profile, per mass: position_df_phi (aero) and position_df_k (thrust
+ * per omega^2 of each actuator, set by the learner).
  *
  * Copyright 2023 Till Blaha (Delft University of Technology)
  * Copyright 2024 Robin Ferede (Delft University of Technology)
@@ -62,7 +63,7 @@ static void getSpfInertialPhi(
     const fp_vector_t* AX,
     const float* K,
     const float* omega,
-    const int n,
+    const int n, // actuators: K[i] = 0 for those that are not thrust sources
     const fp_quaternion_t* q,
     const fp_vector_t* v_I
 )
@@ -203,20 +204,12 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
 
     fp_vector_t v_I = velEstNed;
 
-    // craft parameters
-    float PHI[3][3] = {
-        { 0.31f/0.7f, 0.000f, 0.000f },
-        { 0.000f, 0.000f, 0.000f },
-        { 0.000f, 0.000f, 0.0465f/0.7f },
-    };
-    const float *PHIRows[3] = { PHI[0], PHI[1], PHI[2] };
-    const fp_vector_t AX = { .V.X = 0.f, .V.Y = 0.f, .V.Z = -1.f };
-    const float K[2] = { 1.413e-6f/0.7f, 1.413e-6f/0.7f }; // propeller constant divided by mass
+    // craft parameters, per mass (position_df_phi, position_df_k)
+    const float *PHIRows[3] = { posRuntime.df_phi[0], posRuntime.df_phi[1], posRuntime.df_phi[2] };
+    const fp_vector_t AX = { .V.X = 0.f, .V.Y = 0.f, .V.Z = -1.f }; // thrust axis in the hover frame
+    const float* K = posRuntime.df_k; // thrust per omega^2 per mass of each actuator
     const float* omega = indiRun.omega; // just use indiRun.omega
-    const int n = 2;
-    // const float K[4] = { 1.88e-7f/0.41f, 1.88e-7f/0.41f, 1.88e-7f/0.41f, 1.88e-7f/0.41f }; // propeller constant divided by mass
-    // const float* omega = indiRun.omega; // just use indiRun.omega
-    // const int n = 4;
+    const int n = MIN(indiRun.actNum, POSITION_DF_MAX_ACT);
 
     // step 1: calculate INDI update on specfic force level
     //
@@ -290,7 +283,11 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
         attSpNedFromPos = q;
         spfSpBodyFromPos.V.X = 0.f;
         spfSpBodyFromPos.V.Y = 0.f;
-        spfSpBodyFromPos.V.Z = AX.V.Z * (K[0] * sq(omega[0]) + K[1] * sq(omega[1]));
+        float T = 0.f;
+        for (int i = 0; i < n; i++) {
+            T += K[i] * sq(omega[i]);
+        }
+        spfSpBodyFromPos.V.Z = AX.V.Z * T;
     }
 }
 
