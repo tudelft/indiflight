@@ -32,8 +32,8 @@ log = IndiflightLog("/home/tmblaha/Downloads/LOG00048_autoId.BFL", resetTime=Tru
 #log = IndiflightLog(fetch_logs([FLIGHT])[0], resetTime=True, timeRange=(20000, 90000))   # dynamic fx, hover
 
 # test option for the Phi_vv z-rotation: rotate the xy specific force targets and body velocity by a random but reproducible angle
-ROTATE_XY_TARGETS = True
-RANDOMIZE_ROTATION = True  # True: seeded random angle (skips the simulator verification); False: fixed test angle below
+ROTATE_XY_TARGETS = False
+RANDOMIZE_ROTATION = False  # True: seeded random angle (skips the simulator verification); False: fixed test angle below
 ROTATION_SEED = 0
 rot_angle = None
 if ROTATE_XY_TARGETS:

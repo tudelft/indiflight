@@ -30,6 +30,7 @@ import glob
 import json
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -69,7 +70,7 @@ def flight_span(data, warmup=0.5):
     return float(t[flying][0] + warmup), float(t[wp][-1])
 
 
-def fit_globalphi_and_ffaero(logfile):
+def fit_globalphi_and_ffaero(logfile, fixed_phi=None):
     from tailsitter_id.data import load_log, prepare_flight_data
     from tailsitter_id import global_phi, aero_fit
 
@@ -79,9 +80,13 @@ def fit_globalphi_and_ffaero(logfile):
 
     # GlobalPhi: tailsitterFFAero.py global-phi --source-crop span (identical to tailsitterGlobalPhi.py without rotation)
     _, src = load_log(logfile, reset_time=True, crop=span)
-    act, model, _ = global_phi.fit_global_phi(src, name="global phi", epochs=100, use_acc_smooth=True, verbose=False)
+    t0 = time.perf_counter()
+    act, model, _ = global_phi.fit_global_phi(src, name="global phi", epochs=100, use_acc_smooth=True, verbose=False,
+                                              fixed_phi=fixed_phi)
+    t_gp = time.perf_counter() - t0
+    print(f"GlobalPhi fit (preprocessing + 100 LBFGS epochs): {t_gp:.1f} s")
     gp = dict(Phi=global_phi.phi_matrix(model), phi=model.sqrtphi.item() ** 2, d0=act.d0.tolist(),
-              wind=[0., 0.], extra={})
+              wind=[0., 0.], extra=dict(fit_s=t_gp))
     print("\nGlobalPhi:")
     global_phi.print_parameters(act.parameters)
 
@@ -89,13 +94,17 @@ def fit_globalphi_and_ffaero(logfile):
     _, data = load_log(logfile, reset_time=True, crop=span)
     fd = prepare_flight_data(data, name="ffaero", filter_hz=5., zero_phase=False,
                              vel_source="vel", acc_source="accADCafterRpm")
-    res = aero_fit.fit_aero_outer(fd, act.predict(fd), act.m, act.I, act.d0, wind0=[0., 0.], phi0=0.,
-                                  fit_wind=False, fit_phi=True)
+    t0 = time.perf_counter()
+    res = aero_fit.fit_aero_outer(fd, act.predict(fd), act.m, act.I, act.d0, wind0=[0., 0.],
+                                  phi0=0. if fixed_phi is None else fixed_phi,
+                                  fit_wind=False, fit_phi=fixed_phi is None)
+    t_ff = time.perf_counter() - t0
+    print(f"FFAero aero fit (actuation prediction + aero fit): {t_ff:.1f} s")
     print("\nFFAero:")
     aero_fit.print_result(res)
     ff = dict(Phi=res.Phi, phi=float(res.phi), d0=res.d0.tolist(), wind=res.wind[:2].tolist(),
               extra=dict(Ce_m=float(res.theta[aero_fit.N_PHI]), Ce_n=float(res.theta[aero_fit.N_PHI + 1]),
-                         r2=res.r2.tolist()))
+                         r2=res.r2.tolist(), fit_s=t_ff))
     return span, gp, ff
 
 
@@ -169,6 +178,8 @@ def main():
     p.add_argument("--real-aero-id", nargs="+", default=[], metavar="LABEL=JSONL", help="aero_id fit files for --real-log")
     p.add_argument("--fits", default="fits.jsonl", help="aero_id fit file name in the run dirs")
     p.add_argument("--json", help="Write all models and results as JSON")
+    p.add_argument("--fixed-phi", type=float, help="Hold phi at this value in GlobalPhi and FFAero instead of fitting it "
+                   "(for aero_id use its --phi-grid with one value, and --fits for that run)")
     args = p.parse_args()
 
     if args.real_log:
@@ -187,7 +198,7 @@ def main():
     if not args.nowind_dir:
         p.error("--nowind-dir or --real-log is required")
     log = sorted(glob.glob(os.path.join(args.nowind_dir, "logs-mockup", "*.BFL")))[-1]
-    span, gp, ff = fit_globalphi_and_ffaero(log)
+    span, gp, ff = fit_globalphi_and_ffaero(log, args.fixed_phi)
     models = {"truth": dict(Phi=TRUE_PHI_MATRIX.copy(), phi=TRUE_PHI, d0=[-0.3618, -0.154], wind=None, extra={}),
               "GlobalPhi (0 wind)": gp, "FFAero/global-phi (0 wind)": ff}
     for d in args.aero_id_dirs:
