@@ -1,8 +1,12 @@
 """Fit the tailsitter model (actuation + aero + elevon freestream) from the live blackbox stream.
 
 The model has the structure of tailsitterGlobalPhi.py. The wind (--wind-mode):
-  global   direction and speed searched on the whole flight, after the data collection (default)
-  spin     as global, but the wind from the spin phase only
+  direction  the direction from the onboard estimate (wind_dir), locked when the spin is done
+             (default); the coarse grid statistics are then built during the flight, only the speed
+             is searched. --max-dir-change DEG adds a local direction search at the fit.
+             --wind-dir FROM_DEG gives the direction instead (statistics built from the start).
+  global     direction and speed searched on the whole flight, after the data collection
+  spin       as global, but the wind from the spin phase only
   --wind N E fixes the wind (no estimation).
 
 On the companion:
@@ -53,11 +57,19 @@ def main(argv=None):
                         "needs pos[2] in the stream). 0: off")
 
     g = p.add_argument_group("wind")
-    g.add_argument("--wind-mode", choices=MODES[:2], default="global",
-                   help="global: wind direction and speed searched on the whole flight at the fit; spin: as global, "
-                        "the wind from the spin phase only")
+    g.add_argument("--wind-mode", choices=("direction", "global", "spin"), default="direction",
+                   help="direction: the direction from the onboard estimate (wind_dir, locked when valid and the spin "
+                        "is done; global search if there is none), only the speed is searched; global: wind direction "
+                        "and speed searched on the whole flight at the fit; spin: as global, the wind from the spin "
+                        "phase only")
     g.add_argument("--wind", nargs=2, type=float, default=None, metavar=("N", "E"),
                    help="Fix the wind (m/s, the air moves to): no wind estimation (testing; 0 0 indoors)")
+    g.add_argument("--wind-dir", type=float, default=None, metavar="FROM_DEG",
+                   help="Give the wind direction (deg, where the wind comes FROM, as the onboard wind_dir / 10): "
+                        "--wind-mode direction with this direction instead of the onboard estimate")
+    g.add_argument("--max-dir-change", type=float, default=0., metavar="DEG",
+                   help="direction mode: local search around the locked direction at the fit, at most DEG away "
+                        "(0: off). If it moves the direction, the coarse grid is rebuilt from the buffer")
     g.add_argument("--wind-speeds", default="0:8:0.5", help="Wind speed grid (m/s): a:b:step or v1,v2,...")
 
     g = p.add_argument_group("model")
@@ -84,7 +96,13 @@ def main(argv=None):
         d0 = "auto" if args.d0 == ["auto"] else tuple(float(v) for v in args.d0)
         if d0 != "auto" and len(d0) != 2:
             raise ValueError("--d0 takes two values or 'auto'")
-        mode = "fixed" if args.wind is not None else args.wind_mode
+        if args.wind is not None and args.wind_dir is not None:
+            raise ValueError("--wind and --wind-dir exclude each other")
+        if args.wind_dir is not None and args.wind_mode != "direction":
+            raise ValueError("--wind-dir works with --wind-mode direction only")
+        if args.max_dir_change and (args.wind_mode != "direction" or args.wind is not None):
+            raise ValueError("--max-dir-change works with --wind-mode direction only")
+        mode = "fixed" if args.wind is not None else "direction" if args.wind_dir is not None else args.wind_mode
         cfg = FitConfig(phases=parse_phase_list(args.phases), wind_speeds=parse_grid(args.wind_speeds),
                         phi_grid=parse_grid(args.phi_grid), d0=d0, imu_offset=not args.no_imu_offset,
                         elevon_freestream=not args.no_elevon_freestream, mass=args.mass, inertia=tuple(args.inertia))
@@ -113,7 +131,8 @@ def main(argv=None):
     tracker = PhaseTracker(min_height=args.min_height)
 
     def make(units):
-        est = Estimator(cfg, mode=mode, wind=args.wind, refine=args.refine, log=logger)
+        est = Estimator(cfg, mode=mode, wind=args.wind, refine=args.refine, log=logger,
+                        wind_from_deg=args.wind_dir, max_dir_change=args.max_dir_change or None)
         return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup,
                         tracker=tracker, on_result=on_result, log=logger)
 

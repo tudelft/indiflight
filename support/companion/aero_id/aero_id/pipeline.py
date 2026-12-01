@@ -20,17 +20,35 @@ _NCH = 17
 _GROUPS = ("gyro", "acc", "omega", "servo", "quat", "vel")
 
 
-MODES = ("global", "spin", "fixed")
+MODES = ("global", "spin", "fixed", "direction")
+WIND_SAMPLING = 1      # wind_state bits (flight/wind_estimator.h): spin samples are being taken
+WIND_VALID = 2 | 4     # the fit of either spin direction is valid
+
+
+def wind_dir_from_deg(from_deg):
+    """Wind direction (deg, where the wind comes FROM, NED) -> unit vector the air moves TO."""
+    a = np.radians(from_deg)
+    return np.array([-np.cos(a), -np.sin(a), 0.])
 
 
 class Estimator:
-    """The sample buffer, the wind and the fit, in one of three modes (`mode`):
+    """The sample buffer, the wind and the fit, in one of four modes (`mode`):
 
     global   Wind direction searched globally (every 30 deg, then parabola steps) and wind speed
              (grid, refined) on all fit phases.
     spin     As global, but the wind (direction and speed) from the spin phase alone (all fit phases if
              there was no spin).
     fixed    The wind is `wind` (N, E): neither direction nor speed is estimated.
+    direction  The wind direction is not searched: it is `wind_from_deg` (where the wind comes FROM)
+             if given, else the onboard estimate (`observe()`: `wind_dir`, `wind_state`), locked once it
+             is valid and the spin sampling has stopped (at the latest when the waypoints start). The
+             speed and phi are found as in global. From the lock on, the statistics of the coarse
+             speed x phi grid are built live (the samples from before the lock are caught up a few
+             chunks per block), so the fit only computes the refinement levels from the buffer.
+             Without a valid onboard estimate by the fit: global search. With `max_dir_change` (deg),
+             a local search around the locked direction at the fit (parabola steps of 4 and 1.5 deg,
+             each step rebuilds a coarse speed grid from the buffer); if it moves the direction by more
+             than 0.5 deg, the coarse grid is rebuilt from the buffer as well.
 
     During the flight the labelled, filtered samples only go into the buffer. Everything else happens at
     the fit, from the buffer: the wind, then phi on all fit phases (grid, `refine` levels of finer grids
@@ -38,11 +56,15 @@ class Estimator:
     """
     KEYS = ("O", "Odot", "acc", "w", "wdot", "d", "dd", "ddd", "q", "v")
 
-    def __init__(self, cfg, mode="global", wind=None, refine=2, log=print):
+    def __init__(self, cfg, mode="direction", wind=None, refine=2, log=print, wind_from_deg=None, catchup=4,
+                 max_dir_change=None):
         if mode not in MODES:
             raise ValueError(f"mode {mode!r}, choose from {MODES}")
         if mode == "fixed" and wind is None:
             raise ValueError("mode 'fixed' needs the wind")
+        self.wind_from_deg = wind_from_deg
+        self.catchup = catchup  # direction mode: buffered blocks caught up per add() after the lock
+        self.max_dir_change = max_dir_change  # direction mode: local search around the lock (deg), None: off
         self.cfg = cfg
         self.mode = mode
         self.wind = None if wind is None else np.array([wind[0], wind[1], 0.], dtype=float)
@@ -55,6 +77,59 @@ class Estimator:
         self.buffer = []
         self.buffered = 0
         self.count = np.zeros(len(PHASES), dtype=np.int64)
+        # direction mode
+        self.onboard_deg = None   # latest valid onboard estimate (from, deg)
+        self.lock_deg = None      # locked direction (from, deg) and its source
+        self.lock_src = None
+        self.live = None          # Statistics of the coarse grid along the locked direction
+        self.backlog = []         # buffer entries from before the lock, not yet in self.live
+        self.drift_warned = False
+        if self.mode == "direction" and self.wind_from_deg is not None:
+            self._lock(self.wind_from_deg, "--wind-dir", quiet=True)
+
+    # --- direction mode: lock, live statistics ---------------------------------------------------
+
+    def observe(self, wind_dir, wind_state, waypoints=False):
+        """The onboard wind estimate of a block (wind_dir: from, 0.1 deg; wind_state bits). Locks the
+        direction once it is valid and the spin sampling has stopped, or at the start of the waypoints."""
+        if self.mode != "direction" or self.wind_from_deg is not None:
+            return
+        wind_dir, wind_state = np.asarray(wind_dir, float), np.asarray(wind_state, float)
+        st = np.nan_to_num(wind_state).astype(int)
+        ok = np.isfinite(wind_dir) & np.isfinite(wind_state) & ((st & WIND_VALID) != 0)
+        if not ok.any():
+            if waypoints and self.lock_deg is None and not self.drift_warned:
+                self.log("WARNING: waypoints started without a valid onboard wind estimate: no lock, "
+                         "the wind direction will be searched at the fit")
+                self.drift_warned = True
+            return
+        k = int(np.flatnonzero(ok)[-1])
+        self.onboard_deg = float(wind_dir[k]) / 10.
+        if self.lock_deg is None:
+            if (st[k] & WIND_SAMPLING) == 0 or waypoints:
+                why = "spin sampling stopped" if (st[k] & WIND_SAMPLING) == 0 else "waypoints started"
+                self._lock(self.onboard_deg, f"onboard estimate ({why})")
+        elif not self.drift_warned and abs((self.onboard_deg - self.lock_deg + 180.) % 360. - 180.) > 2.:
+            self.log(f"WARNING: the onboard wind estimate moved to {self.onboard_deg:.1f} deg after the lock at "
+                     f"{self.lock_deg:.1f} deg; the lock is kept")
+            self.drift_warned = True
+
+    def _lock(self, from_deg, src, quiet=False):
+        self.lock_deg, self.lock_src = float(from_deg), src
+        self.live = Statistics(self.cfg, wind_dir=wind_dir_from_deg(from_deg))
+        self.backlog = list(self.buffer)
+        if not quiet:
+                self.log(f"wind direction locked: from {from_deg:.1f} deg ({src}), "
+                         f"{self.buffered} buffered samples to catch up")
+
+    def _live_add(self, lab, sig):
+        self.live.add(lab.astype(int), {k: v.astype(float) for k, v in sig.items()})
+
+    def _catch_up(self, n=None):
+        n = len(self.backlog) if n is None else n
+        for lab, sig in self.backlog[:n]:
+            self._live_add(lab, sig)
+        del self.backlog[:n]
 
     # --- buffer ----------------------------------------------------------------------------------
 
@@ -64,8 +139,12 @@ class Estimator:
             return
         for p in np.unique(labels[keep]):
             self.count[p] += int(np.sum(labels == p))
-        self.buffer.append((labels[keep].astype(np.int8), {k: s[k][keep].astype(np.float32) for k in self.KEYS}))
+        entry = (labels[keep].astype(np.int8), {k: s[k][keep].astype(np.float32) for k in self.KEYS})
+        self.buffer.append(entry)
         self.buffered += int(keep.sum())
+        if self.live is not None:  # same float32 values as the buffer: identical to a rebuild from it
+            self._live_add(*entry)
+            self._catch_up(min(self.catchup, len(self.backlog)))
 
     def _buffer_chunks(self, ch=1024):
         """The buffer in chunks of ch samples (bounds the temporary grid arrays, G x ch x 15 doubles)."""
@@ -113,9 +192,20 @@ class Estimator:
         _, w, _ = self._dir_cost(psis[0], phases, None)
         cv = [self._dir_cost(p, phases, w) for p in psis]
         k = int(np.argmin([c for c, _, _ in cv]))
-        psi0 = psi = float(psis[k])
-        c0, v, n = cv[k][0], cv[k][2], n_dirs + 1
-        limit = 2. * np.pi / n_dirs
+        psi, c0, v, n = self._step_direction(float(psis[k]), cv[k][0], cv[k][2], phases, w, 2. * np.pi / n_dirs)
+        n += n_dirs + 1
+        if v < 0.5:
+            self.log(f"wind direction search: speed {v:.2f} m/s too low to tell a direction "
+                     f"({n} evaluations in {time.perf_counter() - t0:.1f} s)")
+            return None
+        self.log(f"wind direction search on {'+'.join(sorted(phases))}: from {(np.degrees(psi) + 180.) % 360.:.1f} deg, "
+                 f"about {v:.1f} m/s, {n} evaluations in {time.perf_counter() - t0:.1f} s")
+        return np.array([np.cos(psi), np.sin(psi), 0.])
+
+    def _step_direction(self, psi0, c0, v, phases, w, limit):
+        """Parabola steps of 4 and 1.5 deg from psi0 (cost c0, speed v), at most `limit` (rad) away.
+        Returns (psi, cost, speed, evaluations)."""
+        psi, n = psi0, 0
         for h in np.radians([4., 1.5]):
             for _ in range(4):  # move on while the parabola's vertex lies beyond the bracket
                 cm, _, _ = self._dir_cost(psi - h, phases, w)
@@ -130,17 +220,31 @@ class Estimator:
                 n += 3
                 if abs(off) < h or at_limit:
                     break
+        return psi, c0, v, n
+
+    def _local_direction(self, from_deg, phases):
+        """direction mode with max_dir_change: local search around the locked direction (from, deg).
+        Returns the direction (from, deg); the locked one if the wind is too weak to tell."""
+        t0 = time.perf_counter()
+        psi0 = float(np.arctan2(*wind_dir_from_deg(from_deg)[1::-1]))
+        c0, w, v = self._dir_cost(psi0, phases, None)
+        psi, _, v, n = self._step_direction(psi0, c0, v, phases, w, np.radians(self.max_dir_change))
+        n += 1
         if v < 0.5:
-            self.log(f"wind direction search: speed {v:.2f} m/s too low to tell a direction "
-                     f"({n} evaluations in {time.perf_counter() - t0:.1f} s)")
-            return None
-        self.log(f"wind direction search on {'+'.join(sorted(phases))}: from {(np.degrees(psi) + 180.) % 360.:.1f} deg, "
-                 f"about {v:.1f} m/s, {n} evaluations in {time.perf_counter() - t0:.1f} s")
-        return np.array([np.cos(psi), np.sin(psi), 0.])
+            self.log(f"local wind direction search: speed {v:.2f} m/s too low to tell a direction, "
+                     f"kept the lock ({n} evaluations in {time.perf_counter() - t0:.1f} s)")
+            return from_deg
+        to_deg = (np.degrees(psi) + 180.) % 360.
+        dd = (to_deg - from_deg + 180.) % 360. - 180.
+        self.log(f"local wind direction search: from {to_deg:.1f} deg ({dd:+.1f} from the lock), about {v:.1f} m/s, "
+                 f"{n} evaluations in {time.perf_counter() - t0:.1f} s")
+        if abs(abs(dd) - self.max_dir_change) < 1e-6:
+            self.log("WARNING: the local wind direction search stopped at --max-dir-change")
+        return to_deg
 
     # --- grid fit (wind speed x phi) -------------------------------------------------------------------
 
-    def _grid_fit(self, wdir, phases, wind_speeds=None, src=None):
+    def _grid_fit(self, wdir, phases, wind_speeds=None, src=None, coarse_stats=None):
         """From the buffer: the cost on the grid (wind speeds x phi), its minimum from a quadratic through
         the best point's 3 x 3 neighbourhood, then `refine` levels of 3 x 3 grids around that minimum with
         4 times finer steps, and finally the fit exactly at the last minimum. Grid axes with one value stay
@@ -151,8 +255,9 @@ class Estimator:
         hv, hp = _step(speeds), _step(phis)
         weights, coarse = None, None
         for level in range(self.refine + 1):
-            r = self._from_buffer(replace(cfg, wind_speeds=speeds, phi_grid=phis), wdir, phases).solve(
-                wind_source=src, weights=weights)
+            st = coarse_stats if (level == 0 and coarse_stats is not None) else \
+                self._from_buffer(replace(cfg, wind_speeds=speeds, phi_grid=phis), wdir, phases)
+            r = st.solve(phases=phases, wind_source=src, weights=weights)
             if r is None:
                 return None
             if coarse is None:
@@ -181,6 +286,22 @@ class Estimator:
             V = float(np.linalg.norm(self.wind))
             src = f"fixed by --wind ({self.wind[0]:g}, {self.wind[1]:g})"
             return self._grid_fit(self.wind / V if V > 0 else None, phases, wind_speeds=[V], src=src)
+
+        if self.mode == "direction":
+            if self.live is not None:
+                self._catch_up()
+                src = f"direction from {self.lock_deg:.1f} deg, {self.lock_src}"
+                from_deg = self.lock_deg
+                if self.max_dir_change:
+                    from_deg = self._local_direction(self.lock_deg, phases)
+                    src += f", local search: from {from_deg:.1f} deg"
+                # the live coarse grid only holds for the locked direction: else rebuilt from the buffer
+                same = abs((from_deg - self.lock_deg + 180.) % 360. - 180.) <= 0.5
+                if self.max_dir_change and same:
+                    src += " (within 0.5 deg: lock kept)"
+                return self._grid_fit(wind_dir_from_deg(from_deg if not same else self.lock_deg), phases,
+                                      coarse_stats=self.live if same else None, src=src)
+            self.log("WARNING: no valid onboard wind estimate: global direction search")
 
         wphases = phases
         if self.mode == "spin":
@@ -344,6 +465,8 @@ class Pipeline:
         z = self._col(block, "pos")[:, 0]
         labels, trigger = self.tracker.label(t, fc_phase, tt, motor, speed, z)
         labels[~valid] = -1
+        self.est.observe(block[:, self.slices['wind_dir']][:, 0], block[:, self.slices['wind_state']][:, 0],
+                         waypoints=bool(np.any(labels == PHASES.index("waypoints"))))
 
         if trigger is not None and not self.final_done:
             k = trigger + 1

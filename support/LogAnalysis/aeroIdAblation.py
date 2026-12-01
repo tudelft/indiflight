@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "companion", "aero_id"))
 from sim_aero_id import TRUE_D0, TRUE_PHI, TRUE_PHI_MATRIX  # noqa: E402
 from aeroModelComparison import lift_direction  # noqa: E402
 
-MODES = ["onboard", "global", "spin", "fixed"]
+MODES = ["direction", "global", "spin", "fixed"]
 
 
 def true_wind(run_dir):

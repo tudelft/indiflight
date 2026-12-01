@@ -33,17 +33,18 @@ d0 is the elevon angle at which rotor m's slipstream over its elevon makes no pi
 - **Real logs.** Each rotor gets its own kd_m. If the two rotors are hard to tell apart (w_0² ≈ w_1², elevons moving together), the ratio is poorly determined. On LOG00048 (real flight indoors, no probing, `--wind 0 0`), aero_id's two pitch effectivenesses kd came out 1.8 times apart and d0 at −0.71 / −0.25 (whole log; −0.77 / −0.25 for 20 to 90 s). GlobalPhi, whose `cmd` is shared by both rotors, gives −0.37 / −0.45 there.
 ## How it works, step by step
 
-The same steps 1 to 3 run in every mode. Steps 4 and 5 depend on the wind mode (`--wind-mode`, or `--wind N E` for `fixed`):
+The same steps 1 to 3 run in every mode. Steps 4 and 5 depend on the wind mode (`--wind-mode`, default `direction`; `--wind N E` for `fixed`, `--wind-dir FROM_DEG` for `direction` with a given direction):
 
 | mode | wind direction | wind speed | phi | during the flight (step 4) | at the fit (step 5) |
 |---|---|---|---|---|---|
-| `global` (default) | searched globally, all fit phases | grid + refinement, all fit phases | grid + refinement, all fit phases | samples into the buffer | everything from the buffer: 2 to 6 s (PC) |
+| `global` | searched globally, all fit phases | grid + refinement, all fit phases | grid + refinement, all fit phases | samples into the buffer | everything from the buffer: 2 to 6 s (PC) |
 | `spin` | searched globally, spin phase only | grid + refinement, spin phase only | grid + refinement, all fit phases | samples into the buffer | from the buffer: 1.3 to 1.7 s |
 | `fixed` | given | given | grid + refinement, all fit phases | samples into the buffer | from the buffer: 0.2 to 0.4 s |
+| `direction` (default) | onboard estimate (`wind_dir`), or `--wind-dir`; optionally a local search around it (`--max-dir-change`) | grid + refinement, all fit phases | grid + refinement, all fit phases | samples into the buffer; after the direction lock also into the coarse grid's Gram matrices (the samples from before the lock caught up a few blocks at a time) | refinement levels from the buffer: 0.12 to 0.23 s; with `--max-dir-change` +0.7 s |
 
 ### 1. Data ingress
 
-1. **Source.** `bbstream_cli`'s CSV on stdin (`--csv -`, on the companion), or a `.BFL` replayed with indiflight_log_tools (`--log`, on a PC; `--crop START END` cuts it). Only the columns aero_id needs are parsed (`units.needed_columns()`): `time`, `gyroADCafterRpm`, `accSmooth`, `omegaUnfiltered`, `servo_feedback`, `quat`, `vel`, `motor`, `pos[2]`, `fc_phase`, `tt_active`. The onboard wind estimate is not used: the firmware needs it only to turn the waypoint plan into the wind.
+1. **Source.** `bbstream_cli`'s CSV on stdin (`--csv -`, on the companion), or a `.BFL` replayed with indiflight_log_tools (`--log`, on a PC; `--crop START END` cuts it). Only the columns aero_id needs are parsed (`units.needed_columns()`): `time`, `gyroADCafterRpm`, `accSmooth`, `omegaUnfiltered`, `servo_feedback`, `quat`, `vel`, `motor`, `pos[2]`, `fc_phase`, `tt_active`, and for `direction` mode the onboard wind estimate `wind_dir`, `wind_state`.
 2. **Header values.** `acc_1G`, `blackbox_high_resolution`, `motorOutput` and `acc_lpf_hz` are not in the rows. They come from the CSV that `bbstream_cli -H` writes (`--params`), or from the log's header, or else from `--acc-1g`, `--high-res`, `--acc-lpf-hz`.
 3. **Blocks.** Rows arrive in blocks of `--batch` (64) and are converted to SI (`units.to_si()`). When the time goes backwards (a new log after re-arming), everything starts again.
 
@@ -88,6 +89,11 @@ No simplex or gradient method is used: everything is grids and parabolas.
   2. **Wind speed and phi:** the grid fit along that direction, on all fit phases.
 - **`spin`:** `global` steps 1 and 2 on the spin samples only (all fit phases if there was no spin), which gives the wind direction and speed. Then the grid fit with that wind, on all fit phases, for phi.
 - **`fixed`:** the grid fit with the given wind, on all fit phases, for phi.
+- **`direction`:** no direction search; the direction is never refined.
+  - **Lock.** With `--wind-dir` the direction is locked from the first sample. Otherwise it is the onboard estimate (`wind_dir`, from, 0.1°), locked as soon as it is valid (`wind_state` bit 1 or 2) and the spin sampling has stopped (bit 0 clear), at the latest when the waypoints start. A later change of more than 2° is only warned about. Without a valid estimate by the fit, the direction is searched as in `global`.
+  - **Live Gram matrices.** At the lock, the Gram matrices of the coarse speed × phi grid along that direction start: every new sample is added as it comes in, and the buffered samples from before the lock are added a few blocks per incoming block (`catchup`, 4 blocks of 64 rows), so no single block stalls the stream. They are the same float32 values as in the buffer, so the result equals a rebuild from it (to rounding).
+  - **At the fit** only the refinement levels (3 × 3 grids) and the exact fit are computed from the buffer. The coarse level was 75 % of the fit.
+  - **Local search** (`--max-dir-change DEG`, off by default): the parabola steps of `global` (4° and 1.5°) around the locked direction, at most DEG from it, each step one coarse speed grid from the buffer (about 7 evaluations, 0.7 s on the PC). If it moves the direction by more than 0.5°, the live coarse grid does not hold any more and is rebuilt from the buffer (+0.7 s). Below 0.5 m/s it keeps the lock.
 
 ## Running
 
@@ -99,7 +105,10 @@ bbstream_cli -d /dev/serial0 -b 2000000 -o /dev/stdout -H params.csv \
   | ./aero_id.sh --csv - --params params.csv --out fits.jsonl
 
 # PC: replay a log (needs indiflight_log_tools); run from this directory or put it on PYTHONPATH
-python -m aero_id --log LOG00001.BFL                        # --wind-mode global
+python -m aero_id --log LOG00001.BFL                        # --wind-mode direction (onboard estimate)
+python -m aero_id --log LOG00001.BFL --max-dir-change 20     # plus a local direction search at the fit
+python -m aero_id --log LOG00001.BFL --wind-dir 270          # direction given (wind from the W)
+python -m aero_id --log LOG00001.BFL --wind-mode global
 python -m aero_id --log LOG00001.BFL --wind-mode spin
 python -m aero_id --log LOG00001.BFL --wind 0 3               # wind fixed (tests; 0 0 indoors)
 python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc_phase: crop by hand
@@ -119,7 +128,9 @@ python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc
 | option | default | |
 |---|---|---|
 | `--phases` | all but `other` | phases used, comma separated, or `all` |
-| `--wind-mode` | `global` | `global` or `spin`, see above |
+| `--wind-mode` | `direction` | `direction`, `global` or `spin`, see above |
+| `--wind-dir FROM_DEG` | | `direction` mode with this direction (where the wind comes from) instead of the onboard estimate |
+| `--max-dir-change DEG` | 0 (off) | `direction` mode: local direction search around the lock at the fit |
 | `--wind N E` | estimated | fixes the wind, no estimation (tests; `0 0` indoors) |
 | `--min-height` | 0.3 m | without a throw: ground check above the arming point, 0 = off |
 | `--crop START END` | | with `--log`: only that span (s from the first sample) |
@@ -164,8 +175,8 @@ docker run -v rootfs:/rootfs --mount type=bind,src=./,dst=/package --env-file=./
 Measured on a PC, with the SIL flights above (70 to 110 s at 250 Hz), through `bbstream_cli -f` and a pipe:
 
 - **While streaming:** filtering (PT2 and Butterworth, 17 channels), phases and the buffer, about 2 % of one core in real time. The buffer is about 50 kB per second of flight.
-- **The final fit:** `fixed` 0.2 to 0.3 s; `spin` 1.3 to 1.7 s (direction and speed from the 7,500 spin samples); `global` 2 to 6 s (direction search over all 20,000 to 32,000 samples, 20 to 40 evaluations).
-- **On the Pi:** a Cortex-A53 at 1 GHz is perhaps 5 to 10 times slower: `global` would take 10 s to about a minute after the waypoints end. Not measured yet: `selftest.py` prints the numbers. If it is too slow, the direction search's coarse speed grid and the number of headings are the knobs.
+- **The final fit:** `direction` 0.2 s (0.12 to 0.17 s with phi fixed; one thread); `fixed` 0.2 to 0.3 s; `spin` 1.3 to 1.7 s (direction and speed from the 7,500 spin samples); `global` 2 to 6 s (direction search over all 20,000 to 32,000 samples, 20 to 40 evaluations).
+- **On the Pi:** a Cortex-A53 at 1 GHz is perhaps 10 to 25 times slower (estimated, see `support/LogAnalysis/aeroModelComparisonPhi0.md`): `global` would take 25 s to 2 minutes after the waypoints end, `direction` 2 to 6 s. `direction` moves about 0.7 s (PC) of work per flight into the flight itself, most of it in the catch-up right after the lock. Not measured yet: `selftest.py` prints the numbers. If it is too slow, the direction search's coarse speed grid and the number of headings are the knobs.
 - **BLAS threads:** aero_id limits BLAS to one thread (`aero_id/__init__.py`). Otherwise OpenBLAS spun up 9 threads for these small matrices, used 10 times the CPU, and would take cores from the UART reader.
 
 ## Tests
@@ -185,7 +196,7 @@ Measured on a PC, with the SIL flights above (70 to 110 s at 250 Hz), through `b
 
 ## End-to-end simulation test
 
-Run on 2026-12-01 (accelerometer `accSmooth`, 2-D vertex), 9 SIL flights, each fitted in the three wind modes (default options otherwise). The `onboard` mode (direction from the onboard estimator, live statistics), dropped here, is in the history (branch `aero-id-wind-modes`): Cxu 2.0 to 3.8 % low with a spin, useless without. Against `accADCafterRpm` (2026-11-30) the lift terms moved by at most 0.6 % (Cxu) and 0.9 % (Czu): the SIL has no motor vibration to alias. On the real LOG00048 the switch matters (force R² 0.36–0.41 → 0.87–0.98, see `support/LogAnalysis/aeroModelComparison.md`). Winds are limited to 3 m/s for now: at 4 to 5 m/s the onboard wind estimator was up to 6.6° off or never valid, and the flights with learning climbed away (see `support/simulation/windWaypointFindings.md`).
+Run on 2026-12-01 (accelerometer `accSmooth`, 2-D vertex), 9 SIL flights, each fitted in the four wind modes (default options otherwise; `direction` on branch `aero-id-direction`, single-threaded BLAS like the others). Against `accADCafterRpm` (2026-11-30) the lift terms moved by at most 0.6 % (Cxu) and 0.9 % (Czu): the SIL has no motor vibration to alias. On the real LOG00048 the switch matters (force R² 0.36–0.41 → 0.87–0.98, see `support/LogAnalysis/aeroModelComparison.md`). Winds are limited to 3 m/s for now: at 4 to 5 m/s the onboard wind estimator was up to 6.6° off or never valid, and the flights with learning climbed away (see `support/simulation/windWaypointFindings.md`).
 
 ```sh
 O=obj/aero_id_ablation
@@ -193,10 +204,10 @@ O=obj/aero_id_ablation
 # C: ground takeoff, 20 s hover, waypoints (no spin)
 python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --jobs 3 --refly \
     --sim-args="--throw --learn" --out $O/A_throw_learn_spin            # B: "--hover-time 20", C: "--hover-time 20 --spin-dirs none"
-# then on the same logs (no --refly), per mode:
+# then on the same logs (no --refly), per mode (direction is the default: --tag direction_b, no --aero-id-args):
 python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --aero-id-args="--wind-mode spin" --tag spin_b --out $O/A_throw_learn_spin
 python support/companion/aero_id/sim_aero_id.py --winds "0,0,0;0,3,0;-2,-2,0" --true-wind --tag fixed_b --out $O/A_throw_learn_spin
-python support/LogAnalysis/aeroIdAblation.py $O --modes global spin fixed --suffix _b   # the full table (also Cmq, Cnr, psi lift, Phi_rot[0,0])
+python support/LogAnalysis/aeroIdAblation.py $O --modes direction global spin fixed --suffix _b   # the full table (also Cmq, Cnr, psi lift, Phi_rot[0,0])
 ```
 
 **What runs.**
@@ -206,16 +217,20 @@ python support/LogAnalysis/aeroIdAblation.py $O --modes global spin fixed --suff
 
 | scenario | mode | Cxu err (0 / W / NE) | dir. err (W / NE) | speed err m/s (W / NE) | phi (0 / W / NE) | final fit s (PC) |
 |---|---|---|---|---|---|---|
+| A throw, prober, spin | direction | −1.6 / −1.0 / −1.3 % | 0.2 / 0.5° | −0.00 / +0.00 | 0.335 / 0.312 / 0.317 | 0.17–0.24 |
 | A throw, prober, spin | global | −1.6 / −0.9 / −1.3 % | 0.0 / 0.2° | −0.00 / +0.00 | 0.330 / 0.311 / 0.315 | 3.8–5.4 |
 | A throw, prober, spin | spin | −1.6 / −5.7 / −5.1 % | 0.2 / 0.1° | +0.10 / +0.09 | 0.330 / 0.374 / 0.348 | 1.3–1.6 |
 | A throw, prober, spin | fixed | −1.6 / −1.1 / −1.1 % | – | – | 0.330 / 0.327 / 0.322 | 0.2 |
+| B takeoff, spin | direction | −1.9 / −0.8 / −0.8 % | 0.2 / 0.3° | −0.01 / −0.01 | 0.332 / 0.339 / 0.345 | 0.20–0.24 |
 | B takeoff, spin | global | −1.5 / −0.8 / −0.8 % | 0.1 / 0.2° | −0.01 / −0.01 | 0.314 / 0.339 / 0.346 | 3.9–5.9 |
 | B takeoff, spin | spin | −1.5 / −0.5 / −3.2 % | 0.0 / 0.1° | −0.02 / +0.04 | 0.314 / 0.341 / 0.360 | 1.5–1.7 |
 | B takeoff, spin | fixed | −1.5 / −1.3 / −1.4 % | – | – | 0.314 / 0.346 / 0.348 | 0.2–0.3 |
 | C takeoff, no spin | global | −1.7 / −2.0 / −0.3 % | 0.5 / 0.0° | +0.02 / −0.02 | 0.321 / 0.314 / 0.347 | 1.8–3.8 |
 | C takeoff, no spin | spin | = global (no spin phase) | | | | |
+| C takeoff, no spin | direction | = global (no onboard estimate without a spin: falls back to the global search) | | | | 1.7–3.1 |
 | C takeoff, no spin | fixed | −1.7 / −1.2 / −1.1 % | – | – | 0.321 / 0.311 / 0.347 | 0.2 |
 
+- **`direction`** (the default) is as accurate as `global` with a spin: the onboard direction is 0.2 to 0.5° off, Cxu within 0.4 % of `global`'s, at 0.2 s instead of 4 to 6 s after the flight. Without a spin it is `global`.
 - **`global`** is the most accurate: direction within 0.5°, wind speed within 0.02 m/s, Cxu −0.3 to −2.0 %, with or without spin.
 - **`spin`** gets the direction right, but the wind speed only to +0.10 m/s, and Cxu then 3 to 5.7 % low. In the spin the airspeed is the wind speed all the time, so the wind speed trades off against the scale of Phi.
 - **`fixed`** (the true wind) leaves Cxu 1.1 to 1.7 % low. That is the bias of the rest of the pipeline (likely the causal 10 Hz filter and the backward differences, not checked). `global` comes out closer than that, because its wind speed absorbs part of it.

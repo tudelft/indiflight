@@ -10,7 +10,7 @@ Cxu (Phi 0,0) and Czu (Phi 2,0) first, the wind speed, phi, d0 and the rest of P
   make -C support/companion/bbstream                       # bbstream_cli
   python support/companion/aero_id/sim_aero_id.py --winds "0,3,0;2,2,0;-3,0,0;0,-1.5,0" --jobs 4
 
-aero_id runs with the options of --aero-id-args (default: --wind-mode global), or with the
+aero_id runs with the options of --aero-id-args (default: --wind-mode direction, the onboard estimate), or with the
 simulated wind (--true-wind). Needs the simulation's Python requirements.
 """
 

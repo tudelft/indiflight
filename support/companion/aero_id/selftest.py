@@ -158,6 +158,50 @@ def test_joint_synthetic():
         ok = abs(err - want_err) < 0.5 and (want_speed is None or abs(rd.wind_speed - want_speed) < 0.03)
         check(name, ok, f"direction error {err:.2f} deg, speed {rd.wind_speed:.3f}")
 
+    # direction mode: the coarse grid built live must give the same fit as a rebuild from the buffer
+    phases = ["spin", "waypoints"]
+    from_01 = round(true_from * 10.) / 10.  # the onboard wind_dir has 0.1 deg steps
+    est_c = run("direction", wind_from_deg=from_01)
+    t0 = time.perf_counter()
+    rc = est_c.solve()
+    t_dir = time.perf_counter() - t0
+    from aero_id.pipeline import wind_dir_from_deg
+    rb = est_c._grid_fit(wind_dir_from_deg(from_01), phases)  # everything from the buffer
+    check("direction (--wind-dir): live coarse grid = rebuild from the buffer",
+          np.allclose(rc.theta_aero, rb.theta_aero, rtol=1e-9, atol=0) and abs(rc.phi - rb.phi) < 1e-8,
+          f"speed {rc.wind_speed:.4f}, phi {rc.phi:.4f}, solve {t_dir:.2f} s (global {t_solve:.2f} s)")
+
+    def run_onboard(states, block=64):
+        est = Estimator(cfg, mode="direction", refine=3, log=lambda *a: None)
+        est.fs = 250.
+        for a in range(0, n, block):
+            st = states(a)
+            est.observe(np.full(1, from_01 * 10.), np.full(1, st),
+                        waypoints=bool(np.any(labels[a:a + block] == PHASES.index("waypoints"))))
+            est.add(labels[a:a + block], {k: v[a:a + block] for k, v in s.items()})
+        return est
+
+    # onboard estimate: sampling (bit 0) during the first third, valid from the start -> lock there,
+    # the samples before are caught up in chunks
+    est_o = run_onboard(lambda a: 3 if a < n // 3 else 6)
+    locked_late = est_o.lock_deg is not None and len(est_o.backlog) == 0
+    ro = est_o.solve()
+    check("direction (onboard): locked after the spin sampling, same fit as --wind-dir",
+          locked_late and abs(est_o.lock_deg - from_01) < 1e-9
+          and np.allclose(ro.theta_aero, rb.theta_aero, rtol=1e-9, atol=0),
+          f"lock {est_o.lock_deg} deg ({est_o.lock_src})")
+    # local search (--max-dir-change) from a lock 8 deg off: finds the direction, coarse grid rebuilt
+    est_l = run("direction", wind_from_deg=from_01 + 8., max_dir_change=20.)
+    rl = est_l.solve()
+    err = np.degrees(np.arccos(np.clip(np.dot(rl.wind_dir, WIND_DIR), -1., 1.)))
+    check("direction (--max-dir-change 20): local search from a lock 8 deg off", err < 0.5
+          and abs(rl.wind_speed - WIND_SPEED) < 0.03, f"direction error {err:.2f} deg, speed {rl.wind_speed:.3f}")
+    est_n = run_onboard(lambda a: 0)
+    rn = est_n.solve()
+    err = np.degrees(np.arccos(np.clip(np.dot(rn.wind_dir, WIND_DIR), -1., 1.)))
+    check("direction (onboard): no valid estimate -> global search", est_n.lock_deg is None and err < 0.5,
+          f"direction error {err:.2f} deg")
+
 
 def test_ground_check():
     """Takeoff without a throw: samples less than min_height above the (resting) arming point are left out."""
