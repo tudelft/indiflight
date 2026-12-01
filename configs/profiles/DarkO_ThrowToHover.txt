@@ -485,7 +485,7 @@ set throw_to_arm_allow_manual_modes = 0
 # learner modes. probing bits: 1 in flight, 2 after throw, 4 after catapult
 #                fx/act/hover bits: 1 during flight (not probing), 2 during probing, 4 for learner_flight_timeout_ms after probing
 set learner_mode_probing = 6
-set learner_mode_fx = 3       # bits: 1 in flight, 2 during probing, 4 for learner_flight_timeout_ms after probing (6: probing + timeout)
+set learner_mode_fx = 6       # bits: 1 in flight, 2 during probing, 4 for learner_flight_timeout_ms after probing (6: probing + timeout)
 set learner_mode_act = 2
 set learner_mode_hover = 2
 set learner_mix_control_after_ms = 1000   # add control to the excitation after this time
