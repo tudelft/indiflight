@@ -1,13 +1,20 @@
-FROM ubuntu:22.04
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ="Europe/Amsterdam"
 
-RUN apt-get update && \
+# The base image points apt at http://, which some networks block. Switch to https.
+# The image has no ca-certificates yet, so install them without peer verification
+# (packages stay GPG-verified). Later apt runs, also in sil.Dockerfile, verify TLS.
+RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources && \
+    apt-get -o Acquire::https::Verify-Peer=false update --error-on=any && \
+    apt-get -o Acquire::https::Verify-Peer=false --no-install-recommends install -y ca-certificates
+
+RUN apt-get update --error-on=any && \
     apt-get --no-install-recommends install -y \
         build-essential \
         python3 \
-        python3-pip \
+        python3-venv \
         python3-dev \
         git \
         curl \
@@ -32,8 +39,9 @@ ENV ARM_SDK_DIR=/tools/gcc-arm-none-eabi-10.3-2021.10
 ENV PATH="${ARM_SDK_DIR}/bin:${PATH}"
 
 
-# install python utilities
-RUN pip install --upgrade pip
+# Python tools go into a venv: Ubuntu doesn't let pip install into the system Python
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
 
 COPY lib/main/pi-protocol/python/requirements.txt requirements.txt
 RUN pip install -r requirements.txt
