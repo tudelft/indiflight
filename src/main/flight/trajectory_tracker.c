@@ -361,7 +361,8 @@ void updateTrajectoryTracker(timeUs_t current) {
         accSpNedFromPos.V.X = tt_acc_sp[0];
         accSpNedFromPos.V.Y = tt_acc_sp[1];
         accSpNedFromPos.V.Z = tt_acc_sp[2];
-        posSetItermSaturation(&accSpNedFromPos); // anti-windup only, the tracker output is not constrained
+        posSetItermSaturation(&accSpNedFromPos);
+        posConstrainAccSp(&accSpNedFromPos); // the profile's acceleration limits, as in position control
 
         // overwrite posSpNed (from pos_ctl.c)
         posSpNed.pos.V.X = tt_pos_ref[0];

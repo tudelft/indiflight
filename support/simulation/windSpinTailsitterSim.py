@@ -196,6 +196,10 @@ if __name__=="__main__":
             sil.mockup.issueCliCommand(f"set {name} = {value.strip()}")
             if profile_cmd is not None:
                 sil.mockup.issueCliCommand("positionprofile 0")
+        if args.set:
+            # save and re-init, so that the runtime copies (posRuntime, indiRun, ...) use the new settings.
+            # Without this, only the stored settings (and the log header) change.
+            sil.mockup.saveConfig()
         sil.mockup.setLogging( not args.no_sil_log )
         sil.mockup.initUros()
 

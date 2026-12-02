@@ -52,7 +52,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 6);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 7);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -75,6 +75,7 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->horz_body_i = 0;
         p->horz_body_max_iterm = 100;
         p->integral_frame = POSITION_INTEGRAL_FRAME_BODY;
+        p->waypoint_plan = 0;
         // DF model of the DarkO (was hardcoded in pos_att_df.c): PHI / 0.7 kg, k = 1.413e-6 / 0.7 kg on motors 0 and 1
         for (int j = 0; j < 9; j++) {
             p->df_phi[j] = 0;
@@ -111,6 +112,7 @@ static biquadFilter_t posVelFilter[3];
 
 // Edit this plan and POSITION_WAYPOINT_COUNT to define an automatic flight.
 // The plan is flown in WAYPOINT_MODE (BOXWAYPOINTS, on top of POSITION_MODE).
+// position_waypoint_plan selects it (0) or positionWaypointsLong (1) below.
 #define POSITION_WAYPOINT_COUNT 16
 static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = { 
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 10.f, .heading = DEGREES_TO_RADIANS(161.f) },
@@ -129,7 +131,7 @@ static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = {
     // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
     // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
 
-    { .location = { .V = { .X = +0.0f,  .Y =    0.f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = +0.0f,  .Y = +0.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
     { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf },
     { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
     { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
@@ -147,6 +149,34 @@ static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = {
     { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf }
 
 };
+
+// position_waypoint_plan = 1: the plan above with longer legs ((-5, -5) to (+5, +5)) and the fast
+// legs limited to 5 m/s ground speed (slow legs 2 m/s as above)
+static const positionWaypoint_t positionWaypointsLong[POSITION_WAYPOINT_COUNT] = {
+    { .location = { .V = { .X = +0.0f,  .Y = +0.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = +5.0f,  .Y = +5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = +5.0f,  .Y = +5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = +5.0f,  .Y = +5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = +5.0f,  .Y = +5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = +5.0f,  .Y = +5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = +5.0f,  .Y = +5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = +5.0f,  .Y = +5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 5.f , .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf }
+};
+
+static const positionWaypoint_t * const positionWaypointPlans[POSITION_WAYPOINT_PLAN_COUNT] = {
+    positionWaypoints,
+    positionWaypointsLong,
+};
+static const positionWaypoint_t *positionWaypointPlan = positionWaypoints; // latched when a plan starts
+
 
 static unsigned int activeWaypointIndex;
 static bool waypointRunActive;  // waypoints drive the position setpoint in this loop
@@ -181,7 +211,7 @@ static void latchWaypointTurn(void)
 // plan entry as flown: location and heading turned by waypointTurn
 static positionWaypoint_t getWaypoint(unsigned int index)
 {
-    positionWaypoint_t waypoint = positionWaypoints[index];
+    positionWaypoint_t waypoint = positionWaypointPlan[index];
     if (waypointTurn != 0.f) {
         const float north = waypoint.location.V.X;
         const float east = waypoint.location.V.Y;
@@ -226,6 +256,7 @@ static void updateWaypointMode(void)
     if (waypointMode && !waypointModePrev) {
         if (!waypointResumable) {
             activeWaypointIndex = 0;
+            positionWaypointPlan = positionWaypointPlans[MIN(posRuntime.waypoint_plan, POSITION_WAYPOINT_PLAN_COUNT - 1)];
             latchWaypointTurn();
         }
         waypointResumable = true;
@@ -265,7 +296,7 @@ static void updateWaypointMode(void)
 static float activeWaypointVelocityLimit(void)
 {
     if (waypointRunActive && activeWaypointIndex < POSITION_WAYPOINT_COUNT) {
-        return positionWaypoints[activeWaypointIndex].velocityLimit;
+        return positionWaypointPlan[activeWaypointIndex].velocityLimit;
     }
 
     return 0.f;
@@ -296,6 +327,7 @@ void initPositionRuntime(void) {
         resetIterms(); // the integrators of the other frame are stale
     }
     posRuntime.integral_frame = frame;
+    posRuntime.waypoint_plan = p->waypoint_plan;
     for (int j = 0; j < 9; j++) {
         posRuntime.df_phi[j / 3][j % 3] = p->df_phi[j] * 1e-4f;
     }
@@ -759,9 +791,17 @@ void posGetAccSpNed(timeUs_t current) {
     // limit such that max acceleration likely results in bank angle below 40 deg
     // but log if acceleration saturated, so we can pause error integration
     posSetItermSaturation(&accSpNedFromPos);
+    posConstrainAccSp(&accSpNedFromPos);
+}
 
-    VEC3_CONSTRAIN_XY_LENGTH(accSpNedFromPos, posRuntime.horz_max_a);
-    accSpNedFromPos.V.Z = constrainf(accSpNedFromPos.V.Z, -posRuntime.vert_max_a_up, posRuntime.vert_max_a_down);
+// acceleration setpoint limits of the position profile (position control and trajectory tracker)
+void posConstrainAccSp(fp_vector_t *accSpNed) {
+    const float horz = hypotf(accSpNed->V.X, accSpNed->V.Y);
+    if (horz > posRuntime.horz_max_a) {
+        accSpNed->V.X *= posRuntime.horz_max_a / horz;
+        accSpNed->V.Y *= posRuntime.horz_max_a / horz;
+    }
+    accSpNed->V.Z = constrainf(accSpNed->V.Z, -posRuntime.vert_max_a_up, posRuntime.vert_max_a_down);
 }
 
 

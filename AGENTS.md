@@ -159,7 +159,11 @@ python support/companion/aero_id/sim_aero_id.py --winds "0,3,0" --sim-args="--ho
 python support/LogAnalysis/aeroIdAblation.py obj/aero_id_ablation_c   # table of the modes (sim_aero_id --tag MODE)
 ```
 
-`test_aero_id.py` needs a SIL log from `windSpinTailsitterSim.py --throw --learn --waypoints`. The
+`test_aero_id.py` needs a SIL log from `windSpinTailsitterSim.py --throw --learn --waypoints`.
+Without `--throw --learn` (`sim_aero_id.py --sim-args="--hover-time 20"`) the sim arms on the ground,
+climbs to the position hold and flies spin and waypoints with the known controller (profile 0, INDI
+profile 0). `--set` settings are saved and the firmware re-initialised before arming; without that
+only the stored values (and the log header) changed, not `posRuntime`/`indiRun`. The
 ablation of the wind modes (9 flights, all modes, against the truth) with its commands and results is
 `support/LogAnalysis/aeroIdAblation.md`; rerun it when the fit or the wind handling changes.
 Deploy with the cross-compiler container like bbstream (`--wd=support/companion/aero_id`).
@@ -257,7 +261,8 @@ copy each occurrence.
    (`rcModeActivationMask`, `boxId_e` bit order), not `flightModeFlags_e`.
 
 Waypoint mode specifics: the plan is the `positionWaypoints[]` table in
-`flight/pos_ctl.c`. Edge handling (start at the first waypoint, resume, arrest
+`flight/pos_ctl.c`, or `positionWaypointsLong[]` (legs (-5,-5) to (+5,+5), fast
+legs at 5 m/s) with `position_waypoint_plan = 1`; latched when a plan starts. Edge handling (start at the first waypoint, resume, arrest
 motion on switch-off, auto-off when finished) is in `updateWaypointMode()`.
 `core.c` only enables `WAYPOINT_MODE` on the rising edge of
 `BOXWAYPOINTS && POSITION_MODE`, so the auto-off sticks until the switch is cycled.

@@ -236,8 +236,8 @@ indiprofile 0
 
 # --- attitude control config and limits ---
 # Attitude: (deg/s/s) / (deg) * 10    Rate: (deg/s/s) / (deg/s)*10
-set indi_attitude_gains = 800, 500, 200
-set indi_rate_gains     =  130,  100,  60
+set indi_attitude_gains = 300, 300, 300
+set indi_rate_gains     =  100,  100,  100
 # set indi_attitude_gains = 500, 500, 500
 # set indi_rate_gains     =  180,  180,  180
 # set indi_attitude_gains = 200, 200, 200
@@ -247,7 +247,7 @@ set indi_rate_gains     =  130,  100,  60
 # set indi_rate_gains     =  140,  75,  75
 
 # attitude controller limits: (deg/s)
-set indi_attitude_max_tilt_rate = 800
+set indi_attitude_max_tilt_rate = 600
 set indi_attitude_max_yaw_rate = 200
 
 # --- manual flight config and limits ---
@@ -399,16 +399,17 @@ set position_vertical_d = 83
 
 # max velocities in cm/s and cm/s^2
 set position_max_horizontal_speed = 1500
-set position_max_horizontal_accel = 1200
+set position_max_horizontal_accel = 800
 set position_max_horizontal_iterm = 1000   # cm/s, limit of the integrated velocity error (times s)
 set position_max_vertical_iterm = 500   # cm/s. Was needed while the integral was in the tilted body frame (horizontal error leaked into z)
 set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (with position_integral_frame = NED_HEADING)
 set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY   # BODY: integral in the tilted hover frame, as before 2026-12. NED: in NED, NED_HEADING: plus heading frame (position_horizontal_body_i); kept through the trajectory tracker. Off with DF
+set position_waypoint_plan = 0   # 0: waypoint plan as before, 1: longer legs (-5,-5 to +5,+5), fast legs at 5 m/s (pos_ctl.c)
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
-set position_max_downwards_accel = 600
+set position_max_downwards_accel = 300
 
 # max tilt, yaw gain * 10, thrust config
 set position_max_tilt = 45
@@ -440,16 +441,17 @@ positionprofile 2
 
 # max velocities in cm/s and cm/s^2
 set position_max_horizontal_speed = 1500
-set position_max_horizontal_accel = 1200
+set position_max_horizontal_accel = 800
 set position_max_horizontal_iterm = 1000
 set position_max_vertical_iterm = 500
 set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (with position_integral_frame = NED_HEADING)
 set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY
+set position_waypoint_plan = 0
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
-set position_max_downwards_accel = 600
+set position_max_downwards_accel = 300
 
 # max tilt, thrust config
 set position_max_tilt = 45

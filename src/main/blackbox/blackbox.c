@@ -2967,6 +2967,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_HORIZONTAL_BODY_I, "%d",  posProfile->horz_body_i);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_HORIZONTAL_BODY_ITERM, "%d",  posProfile->horz_body_max_iterm);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_INTEGRAL_FRAME, "%d",  posProfile->integral_frame);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_WAYPOINT_PLAN, "%d",  posProfile->waypoint_plan);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_PHI, "%d,%d,%d,%d,%d,%d,%d,%d,%d",
             posProfile->df_phi[0], posProfile->df_phi[1], posProfile->df_phi[2],
             posProfile->df_phi[3], posProfile->df_phi[4], posProfile->df_phi[5],
@@ -2981,7 +2982,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_UPWARDS_SPEED, "%d",  posProfile->vert_max_v_up);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_DOWNWARDS_SPEED, "%d",  posProfile->vert_max_v_down);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_UPWARDS_ACCEL, "%d",  posProfile->vert_max_a_up);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_DOWNWARDS_ACCEL, "%d",  posProfile->vert_max_v_down);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_DOWNWARDS_ACCEL, "%d",  posProfile->vert_max_a_down);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_YAW_P, "%d",  posProfile->yaw_p);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_WEATHERVANE_P, "%d",  posProfile->weathervane_p);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_WEATHERVANE_MIN_V, "%d",  posProfile->weathervane_min_v);
