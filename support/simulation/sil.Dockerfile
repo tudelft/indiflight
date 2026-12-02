@@ -20,14 +20,13 @@ FROM indiflight-builder
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ="Europe/Amsterdam"
 
-RUN apt-get update \
+RUN apt-get update --error-on=any \
     && apt-get --no-install-recommends install -y \
         gdb \
         gdbserver \
         locales \
         software-properties-common \
         curl \
-        python3.10-venv \
     && rm -rf /usr/var/apt/lists/*
 
 RUN locale-gen en_US en_US.UTF-8 \
