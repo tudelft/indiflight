@@ -68,6 +68,13 @@ typedef struct learnerConfig_s {
     int16_t hardcodeG1Fx;       // used if hardcodeLinearForces. same units as indi_act_g1_fx, 0 is a valid value
     int16_t hardcodeG1Fy;       // used if hardcodeLinearForces. same units as indi_act_g1_fy, 0 is a valid value
     uint8_t fxIncremental;      // multirotor only. 1: identify effectiveness from increments (modular_drone), 0: global model (tailsitter branch)
+    // nullspace excitation after the prober (pairs 1+4, 2+5, 3+6)
+    uint16_t nullStepMs;        // ms, step duration per pair
+    uint16_t nullRampMs;        // ms, ramp-down duration per pair
+    uint16_t nullOverlapMs;     // ms, unused
+    uint8_t nullStepAmp;        // %, step amplitude
+    uint8_t nullRampAmp;        // %, ramp start amplitude
+    uint8_t nullBaseThrottle;   // %, added to the motors during a pulse
 } learnerConfig_t;
 
 PG_DECLARE(learnerConfig_t, learnerConfig);
