@@ -2948,12 +2948,13 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT, "%d",  learnerConfig()->initFromProfileAct);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_ACT_MASK, "%d",  learnerConfig()->actMask);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_FX_INCREMENTAL, "%d",  learnerConfig()->fxIncremental);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_ENABLE, "%d",  learnerConfig()->nullEnable);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_RATE_CONTROL, "%d",  learnerConfig()->nullRateControl);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_STEP_MS, "%d",  learnerConfig()->nullStepMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_RAMP_MS, "%d",  learnerConfig()->nullRampMs);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_OVERLAP_MS, "%d",  learnerConfig()->nullOverlapMs);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_GAP_MS, "%d",  learnerConfig()->nullGapMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_STEP_AMPLITUDE, "%d",  learnerConfig()->nullStepAmp);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_RAMP_AMPLITUDE, "%d",  learnerConfig()->nullRampAmp);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_BASE_THROTTLE, "%d",  learnerConfig()->nullBaseThrottle);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_TYPE, "%d",  proberConfig()->type);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_ACT_MASK, "%d",  proberConfig()->actMask);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_PRE_DELAY_MS, "%d",  proberConfig()->preDelayMs);

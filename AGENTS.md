@@ -268,6 +268,16 @@ its own task (`updateThrowFallStateMachine()`, `flight/throw.c`).
   rotation. While the query drives the actuators (`learnerQueryIsActive()`),
   INDI is bypassed and `d` is the prober output (`getMotorCommands`), except
   while the catapult launches: the catapult has precedence.
+- **Nullspace excitation** (`learner_null_*`, multirotors with exactly 6
+  motors in `prober_act_mask`): after the prober, still in `ACTIVE`, the motor
+  pairs 1+4, 2+5, 3+6 (hardcoded, assumes alternating spin directions) get a
+  step/ramp each, then `learner_null_gap_ms` pause (`runNullExcitation()`).
+  Counts as probing for the learner. With `learner_null_rate_control`, INDI
+  runs on top as zero-rate control: non-incremental, force rows zeroed, no rpm
+  loop, and `du_max` lowered so the excitation is never cut
+  (`indiNullRateCtl*()` in `indi.c`). These helpers are `NOINLINE` on purpose:
+  LTO inlines the query state machine into `getSetpoints` (FAST_CODE) and ITCM
+  has < 1 kB left on `HexDemo_post_fix`.
 - **Board misalignment** (`learner_*_misalignment`, for simulation tests): applied
   once after the catapult launch, before the query starts, kept for the whole
   flight; undone on LEARNER_MODE off or when the catapult sequence restarts

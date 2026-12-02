@@ -180,6 +180,59 @@ void indiController(timeUs_t current) {
 #endif
 }
 
+#ifdef USE_LEARNER
+// --- rate control during the learner's nullspace excitation
+// (learner_null_rate_control, see runNullExcitation in learner.c)
+//
+// The controller runs as rate control to zero rates on top of the excitation:
+// - no attitude and no force setpoint, force rows of the effectiveness zeroed,
+//   so only the rotation is controlled and the collective is left to the
+//   WLS preferred state (indi_wls_act_preferred_state)
+// - non-incremental (doIndi false): the excitation is part of the measured
+//   actuator state and would otherwise be fed back as an offset
+// - no rpm loop: it would fight the excitation
+// - actuator limits that leave room for the excitation, which is added in
+//   command space afterwards, so that it is never cut
+//
+// Not FAST_CODE, and NOINLINE to keep it out of the hot loops: ITCM is full.
+
+static NOINLINE void indiNullRateCtlSetpoints(void) {
+    indiRun.controlAttitude = false;
+    indiRun.attSpNed = (fp_quaternion_t) { .w = 1.f, .x = 0.f, .y = 0.f, .z = 0.f };
+    indiRun.spfSpBody = (fp_vector_t) { .V = { 0.f, 0.f, 0.f } };
+    indiRun.ffRateSpBody = (fp_vector_t) { .V = { 0.f, 0.f, 0.f } };
+    indiRun.rateSpBodyCommanded = (fp_vector_t) { .V = { 0.f, 0.f, 0.f } };
+}
+
+// G1G2 is column-major with leading dimension MAXV. Must be called with
+// doIndi == false, so du_* are absolute u limits.
+static NOINLINE void indiNullRateCtlAllocation(float *G1G2, const float *du_min, float *du_max) {
+    indiRun.dv[0] = 0.f;
+    indiRun.dv[1] = 0.f;
+    indiRun.dv[2] = 0.f;
+    for (int i = 0; i < indiRun.actNum; i++) {
+        for (int j = 0; j < 3; j++) {
+            G1G2[MAXV*i + j] = 0.f;
+        }
+        if (learnerQueryActuatorSelected(i) && (indiRun.actType[i] == INDI_ACT_TYPE_MOTOR)) {
+            // controller command d must stay below 1 - excitation
+            float uRoom = indiOutputCurve(&indiRun.lin[i], 1.f - outputFromLearningQuery[i]);
+            du_max[i] = MAX(du_min[i], MIN(du_max[i], uRoom));
+        }
+    }
+}
+
+static NOINLINE void indiNullRateCtlAddExcitation(void) {
+    for (int i = 0; i < indiRun.actNum; i++) {
+        if (learnerQueryActuatorSelected(i) && (indiRun.actType[i] == INDI_ACT_TYPE_MOTOR)) {
+            // never cut the excitation (the limits above should already ensure this)
+            float d = constrainf(indiRun.d[i], 0.f, 1.f - outputFromLearningQuery[i]);
+            indiRun.d[i] = constrainf(d + outputFromLearningQuery[i], 0.f, 1.f);
+        }
+    }
+}
+#endif
+
 #ifdef STM32H7
 FAST_CODE
 #endif
@@ -447,6 +500,12 @@ void getSetpoints(timeUs_t current) {
             indiRun.controlAttitude = false;
         }
     }
+
+#ifdef USE_LEARNER
+    if (learnerNullRateControlIsActive()) {
+        indiNullRateCtlSetpoints();
+    }
+#endif
 }
 
 #ifdef STM32H7
@@ -776,7 +835,10 @@ void getMotorCommands(timeUs_t current) {
     // bypasses INDI, the linearization and the rpm loop. Unselected actuators
     // are off. After learner_mix_control_after_ms the controller runs again
     // and the excitation is added to its d instead (end of this function).
-    if (learnerQueryIsActive() && !learnRun.mixControl) {
+    // During the nullspace excitation with learner_null_rate_control, the
+    // controller runs as rate control on top of it (indiNullRateCtl*).
+    const bool nullRateCtl = learnerNullRateControlIsActive();
+    if (learnerQueryIsActive() && !learnRun.mixControl && !nullRateCtl) {
         for (int i = 0; i < MAXU; i++) {
             indiRun.d[i] = learnerQueryActuatorSelected(i) ? outputFromLearningQuery[i] : 0.f;
             indiRun.rpmControlRan[i] = false;
@@ -788,6 +850,10 @@ void getMotorCommands(timeUs_t current) {
 
     // use INDI only when in the air, solve linearized global problem otherwise
     bool doIndi = indiRun.useIncrement && (!isTouchingGround()) && ARMING_FLAG(ARMED);
+#ifdef USE_LEARNER
+    doIndi = doIndi && !nullRateCtl;
+    rpmValid = rpmValid && !nullRateCtl;
+#endif
 
     float spfz = 0.f;
     if (indiRun.useAccelForSpfz) {
@@ -935,6 +1001,11 @@ void getMotorCommands(timeUs_t current) {
         du_max[i]  = indiRun.actMax[i] - doIndi * indiRun.uState_fs[i];
         du_pref[i] = indiRun.u_pref[i] - doIndi * indiRun.uState_fs[i];
     }
+#ifdef USE_LEARNER
+    if (nullRateCtl) {
+        indiNullRateCtlAllocation(G1G2, du_min, du_max);
+    }
+#endif
 
     // setup problem
     float Wu_as[MAXU];
@@ -1010,6 +1081,12 @@ void getMotorCommands(timeUs_t current) {
         }
 #endif
     }
+
+#ifdef USE_LEARNER
+    if (nullRateCtl) {
+        indiNullRateCtlAddExcitation();
+    }
+#endif
 }
 
 // NB: this function MUST be invoked with the actual normalized motor commands

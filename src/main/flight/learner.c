@@ -73,7 +73,7 @@ learning_query_state_t learningQueryState = LEARNING_QUERY_IDLE;
 #define LEARNER_DEFAULT(multirotor, tailsitter) (multirotor)
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 7);
+PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 8);
 PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig, 
     .modeProbing = (uint8_t) (LEARN_PROBING_AFTER_CATAPULT | LEARN_PROBING_AFTER_THROW),
     // in-flight learning (LEARN_DURING_FLIGHT) is available, but off by default for all crafts
@@ -110,12 +110,13 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .hardcodeG1Fx = 0,
     .hardcodeG1Fy = 0,
     .fxIncremental = LEARNER_DEFAULT(true, false),
+    .nullEnable = LEARNER_DEFAULT(true, false), // only runs with exactly 6 motors
+    .nullRateControl = true,
     .nullStepMs = 75,
     .nullRampMs = 0,
-    .nullOverlapMs = 0,
+    .nullGapMs = 25,
     .nullStepAmp = 35,
     .nullRampAmp = 0,
-    .nullBaseThrottle = 0,
 );
 
 // extern
@@ -1535,6 +1536,8 @@ void testLearner(void) {
 //   IDLE --(LEARNER_MODE and a probing trigger, see enableConditions)--> WAITING_FOR_LAUNCH
 //   WAITING_FOR_LAUNCH --(catapult done / armed after throw / in flight)--> DELAY
 //   DELAY/ACTIVE --(prober finished or timed out)--> DONE
+//     (with learner_null_enable and 6 motors, ACTIVE first runs the
+//     nullspace excitation, see runNullExcitation)
 //   any --(LEARNER_MODE off)--> IDLE
 //
 // DONE is final: a new query needs LEARNER_MODE to be switched off and on again.
@@ -1547,140 +1550,131 @@ void testLearner(void) {
 
 #include "flight/learning_prober.h"
 
+// --- nullspace excitation (multirotors with 6 motors only)
+//
+// After the prober, pairs of opposite motors are pulsed together (1+4, 2+5,
+// 3+6). On a hexarotor with alternating spin directions such a pair produces
+// (ideally) no torque, only force, so the force effectiveness is excited
+// without rotating the craft. Each pair gets a step (learner_null_step_ms,
+// _step_amplitude), then a linear ramp down (_ramp_ms, _ramp_amplitude), then
+// a pause (_gap_ms). The sequence ends after the pause of the last pair.
+//
+// The pulse of a pair ends early when the gyro leaves a band around the rate
+// at its start (like the prober, a growing share of prober_gyro_max).
+//
+// With learner_null_rate_control, INDI runs on top of the excitation as rate
+// control to zero rates without force control and without increments (plain
+// dynamic inversion, see getMotorCommands). Its actuator limits leave room for
+// the excitation, so the excitation is never cut.
+
+#define NULL_EXC_NUM_MOTORS 6
 #define NUM_TEST_NULL_VECS 3
 
-typedef enum {
-    NULL_QUERY_ZERO = 0,
-    NULL_QUERY_STEP,
-    NULL_QUERY_RAMP,
-    NULL_QUERY_DONE,
-} null_query_state_e;
-
-typedef struct {
-    timeUs_t startTime;
-    null_query_state_e queryState;
-    float minGyro[XYZ_AXIS_COUNT];
-    float maxGyro[XYZ_AXIS_COUNT];
-} null_vec_state_t;
-
-static null_vec_state_t nullVecQueryStates[NUM_TEST_NULL_VECS] = {0};
-
-static const float testRotNull[NUM_TEST_NULL_VECS * 6] = {
-     1.0f,  0.0f,  0.0f,  1.0f,  0.0f,  0.0f, // Vector 1: Motor 1 + Motor 4
-     0.0f,  1.0f,  0.0f,  0.0f,  1.0f,  0.0f, // Vector 2: Motor 2 + Motor 5
-     0.0f,  0.0f,  1.0f,  0.0f,  0.0f,  1.0f  // Vector 3: Motor 3 + Motor 6
+// elements must be >= 0, see runNullExcitation
+static const float testRotNull[NUM_TEST_NULL_VECS][NULL_EXC_NUM_MOTORS] = {
+    { 1.0f,  0.0f,  0.0f,  1.0f,  0.0f,  0.0f }, // motor 1 + motor 4
+    { 0.0f,  1.0f,  0.0f,  0.0f,  1.0f,  0.0f }, // motor 2 + motor 5
+    { 0.0f,  0.0f,  1.0f,  0.0f,  0.0f,  1.0f }, // motor 3 + motor 6
 };
 
-static NOINLINE void resetNullVecQueryState(timeUs_t current, int vec, bool enable) {
-    if (vec >= NUM_TEST_NULL_VECS) return;
+static struct {
+    int vec;                // current pair, NUM_TEST_NULL_VECS when finished
+    timeUs_t vecStartUs;
+    bool pulseAborted;      // gyro limit hit during the current pulse
+    float minGyro[XYZ_AXIS_COUNT];
+    float maxGyro[XYZ_AXIS_COUNT];
+    int act[NULL_EXC_NUM_MOTORS]; // actuator index of the m-th excited motor
+} nullExc;
 
-    null_vec_state_t *p = &nullVecQueryStates[vec];
-    if (enable) {
-        const float gyroMax = proberConfig()->gyroMax > 0 ? (float)proberConfig()->gyroMax : 1600.f;
-        p->startTime = current;
-        p->queryState = NULL_QUERY_STEP;
-        for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
-            p->minGyro[axis] = gyro.gyroADCf[axis]
-                + (-gyroMax - gyro.gyroADCf[axis]) / (NUM_TEST_NULL_VECS - vec);
-            p->maxGyro[axis] = gyro.gyroADCf[axis]
-                + (+gyroMax - gyro.gyroADCf[axis]) / (NUM_TEST_NULL_VECS - vec);
+// the 6 motors that reach the actuators (prober_act_mask), in actuator order
+static NOINLINE bool initNullExcitationMotors(void) {
+    int m = 0;
+    for (int act = 0; act < indiRun.actNum; act++) {
+        if ((indiRun.actType[act] == INDI_ACT_TYPE_MOTOR) && learnerQueryActuatorSelected(act)) {
+            if (m >= NULL_EXC_NUM_MOTORS) {
+                return false;
+            }
+            nullExc.act[m++] = act;
         }
-    } else {
-        p->queryState = NULL_QUERY_ZERO;
+    }
+    return (m == NULL_EXC_NUM_MOTORS);
+}
+
+static NOINLINE void startNullVec(timeUs_t current, int vec) {
+    nullExc.vec = vec;
+    nullExc.vecStartUs = current;
+    nullExc.pulseAborted = false;
+    const float gyroMax = proberConfig()->gyroMax > 0 ? (float)proberConfig()->gyroMax : 1600.f;
+    for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
+        const float g = gyro.gyroADCf[axis];
+        nullExc.minGyro[axis] = g + (-gyroMax - g) / (NUM_TEST_NULL_VECS - vec);
+        nullExc.maxGyro[axis] = g + (+gyroMax - g) / (NUM_TEST_NULL_VECS - vec);
     }
 }
 
-static NOINLINE void runTranslationExcitation(timeUs_t current, const float *rotNullInput, int numNullVecs) {
+// returns true when the sequence is finished. NOINLINE: the query state
+// machine is inlined into getSetpoints (FAST_CODE) by LTO, and ITCM is full.
+static NOINLINE bool runNullExcitation(timeUs_t current) {
     const learnerConfig_t *c = learnerConfig();
-    const uint8_t numAct = learnRun.numMotors;
-    const float baseThrottle = c->nullBaseThrottle * 0.01f;
-    const timeDelta_t pulseDurationUs = (c->nullStepMs + c->nullRampMs) * 1000;
-    const timeDelta_t gapDurationUs = 75 * 1000; // 75 ms gap between step blocks
+    const timeDelta_t stepUs = c->nullStepMs * 1000;
+    const timeDelta_t rampUs = c->nullRampMs * 1000;
+    const timeDelta_t gapUs = c->nullGapMs * 1000;
 
-    for (int motor = 0; motor < numAct; motor++) {
-        outputFromLearningQuery[motor] = 0.f;
+    for (int act = 0; act < MAX_SUPPORTED_MOTORS; act++) {
+        outputFromLearningQuery[act] = 0.f;
     }
 
-    for (int vec = 0; vec < numNullVecs; vec++) {
-        if (nullVecQueryStates[vec].queryState == NULL_QUERY_ZERO) {
-            break;
+    timeDelta_t t = cmpTimeUs(current, nullExc.vecStartUs);
+    if (t >= stepUs + rampUs + gapUs) {
+        if (nullExc.vec + 1 >= NUM_TEST_NULL_VECS) {
+            nullExc.vec = NUM_TEST_NULL_VECS;
+            return true;
         }
+        startNullVec(current, nullExc.vec + 1);
+        t = 0;
+    }
 
-        timeDelta_t time_in_query = cmpTimeUs(current, nullVecQueryStates[vec].startTime);
-
-        if ((vec + 1 < numNullVecs)
-                && (nullVecQueryStates[vec + 1].queryState == NULL_QUERY_ZERO)
-                && (time_in_query >= (pulseDurationUs + gapDurationUs))) {
-            resetNullVecQueryState(current, vec + 1, true);
-        }
-
-        for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
-            float val = gyro.gyroADCf[axis];
-            if ((val > nullVecQueryStates[vec].maxGyro[axis]) || (val < nullVecQueryStates[vec].minGyro[axis])) {
-                nullVecQueryStates[vec].queryState = NULL_QUERY_DONE;
-            }
-        }
-
-        float vecAmplitude = 0.f;
-        bool pulseActive = false;
-doMoreNullVecs:
-        switch (nullVecQueryStates[vec].queryState) {
-            case NULL_QUERY_ZERO:
-                break;
-            case NULL_QUERY_STEP:
-                if (cmpTimeUs(current, nullVecQueryStates[vec].startTime + c->nullStepMs * 1000) > 0) {
-                    nullVecQueryStates[vec].queryState = NULL_QUERY_RAMP;
-                    goto doMoreNullVecs;
-                }
-                vecAmplitude = c->nullStepAmp * 0.01f;
-                pulseActive = true;
-                break;
-            case NULL_QUERY_RAMP: {
-                timeDelta_t time_in_ramp = cmpTimeUs(current, nullVecQueryStates[vec].startTime + c->nullStepMs * 1000);
-                if (time_in_ramp > c->nullRampMs * 1000) {
-                    nullVecQueryStates[vec].queryState = NULL_QUERY_DONE;
-                    goto doMoreNullVecs;
-                }
-                if (c->nullRampMs > 0) {
-                    vecAmplitude = c->nullRampAmp * 0.01f * (1.f - (((float)time_in_ramp) / ((float)c->nullRampMs * 1000.f)));
-                }
-                pulseActive = true;
-                break;
-            }
-            case NULL_QUERY_DONE:
-                break;
-        }
-
-        if (pulseActive) {
-            // 1. Orient vector sign so net vertical thrust is positive (upward)
-            float vecSum = 0.f;
-            float maxNegEntry = 0.f;
-            float maxPosEntry = 0.f;
-            for (int motor = 0; motor < numAct; motor++) {
-                float entry = rotNullInput[vec * numAct + motor];
-                vecSum += entry;
-            }
-            float sign = (vecSum >= 0.f) ? 1.f : -1.f;
-
-            for (int motor = 0; motor < numAct; motor++) {
-                float signedEntry = sign * rotNullInput[vec * numAct + motor];
-                if (signedEntry > maxPosEntry) maxPosEntry = signedEntry;
-                if (-signedEntry > maxNegEntry) maxNegEntry = -signedEntry;
-            }
-
-            // 2. Clamp amplitude so no motor saturates below 0 or above 1 (preserves B_r * du = 0)
-            if (maxPosEntry > 1e-4f) {
-                vecAmplitude = MIN(vecAmplitude, (1.f - baseThrottle) / maxPosEntry);
-            }
-            if (maxNegEntry > 1e-4f) {
-                vecAmplitude = MIN(vecAmplitude, baseThrottle / maxNegEntry);
-            }
-
-            for (int motor = 0; motor < numAct; motor++) {
-                outputFromLearningQuery[motor] += baseThrottle + sign * vecAmplitude * rotNullInput[vec * numAct + motor];
-            }
+    for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
+        const float g = gyro.gyroADCf[axis];
+        if ((g > nullExc.maxGyro[axis]) || (g < nullExc.minGyro[axis])) {
+            nullExc.pulseAborted = true;
         }
     }
+
+    float amp = 0.f;
+    if (!nullExc.pulseAborted) {
+        if (t < stepUs) {
+            amp = c->nullStepAmp * 0.01f;
+        } else if (t < stepUs + rampUs) {
+            amp = c->nullRampAmp * 0.01f * (1.f - (float)(t - stepUs) / (float)rampUs);
+        }
+    }
+
+    const float *v = testRotNull[nullExc.vec];
+
+    // clamp the amplitude so no motor exceeds 1: the whole vector is
+    // scaled, so the torque-free direction is kept. Vector elements must be
+    // >= 0 (motors start from 0 excitation).
+    for (int m = 0; m < NULL_EXC_NUM_MOTORS; m++) {
+        if (v[m] > 1e-4f) {
+            amp = MIN(amp, 1.f / v[m]);
+        }
+    }
+    amp = MAX(amp, 0.f);
+
+    for (int m = 0; m < NULL_EXC_NUM_MOTORS; m++) {
+        outputFromLearningQuery[nullExc.act[m]] = constrainf(amp * v[m], 0.f, 1.f);
+    }
+
+    return false;
+}
+
+bool learnerNullExcitationIsActive(void) {
+    return isRunningNullExcitation && learnerQueryIsActive();
+}
+
+bool learnerNullRateControlIsActive(void) {
+    return learnerConfig()->nullRateControl && learnerNullExcitationIsActive();
 }
 
 static bool learnerMisaligned = false;
@@ -1891,50 +1885,32 @@ doMore:
         }
         case LEARNING_QUERY_DELAY: // skip this now
         case LEARNING_QUERY_ACTIVE:
+            if (isRunningNullExcitation) {
+                // after the prober: nullspace excitation (see runNullExcitation)
+                if (runNullExcitation(current)) {
+                    isRunningNullExcitation = false;
+                    learningQueryState = LEARNING_QUERY_DONE; goto doMore;
+                }
+                break;
+            }
+
             // cycles through motors
             updateProber(current);
 
-            if (cmpTimeUs(current, proberRuntime.genStartTimeUs) > 1e3 * config->mixControlAfterMs
-                    && proberRuntime.isFinished && !isRunningNullExcitation) {
+            if (cmpTimeUs(current, proberRuntime.genStartTimeUs) > 1e3 * config->mixControlAfterMs) {
                 learnRun.mixControl = true;
             }
 
-
             if (proberRuntime.isFinished) {
-                if (!isRunningNullExcitation) {
-                    if (learnRun.numMotors >= NUM_TEST_NULL_VECS) {
-                        resetNullVecQueryState(current, 0, true);
-                        for (int vec = 1; vec < NUM_TEST_NULL_VECS; vec++) {
-                            resetNullVecQueryState(current, vec, false);
-                        }
-                        isRunningNullExcitation = true;
-                        goto doMore;
-                    } else {
-                        learningQueryState = LEARNING_QUERY_DONE; goto doMore;
-                    }
+                // all motors done, or timeout reached. Multirotors with 6
+                // motors continue with the nullspace excitation.
+                if (config->nullEnable && initNullExcitationMotors()) {
+                    startNullVec(current, 0);
+                    isRunningNullExcitation = true;
+                    learnRun.mixControl = false;
+                    goto doMore;
                 }
-
-                runTranslationExcitation(current, testRotNull, NUM_TEST_NULL_VECS);
-
-            const learnerConfig_t *c = learnerConfig();
-            const timeDelta_t totalLastVecUs = (c->nullStepMs + c->nullRampMs + 20) * 1000;
-            bool lastVecTrailingPauseDone = cmpTimeUs(current, nullVecQueryStates[NUM_TEST_NULL_VECS - 1].startTime) >= totalLastVecUs;
-
-            bool allNullVecsDone = true;
-            for (int vec = 0; vec < NUM_TEST_NULL_VECS; vec++) {
-                allNullVecsDone &= (nullVecQueryStates[vec].queryState == NULL_QUERY_DONE);
-            }
-
-            if (allNullVecsDone && lastVecTrailingPauseDone) {
-                isRunningNullExcitation = false;
-                learningQueryState = LEARNING_QUERY_DONE;
-                goto doMore;
-            } else {
-                for (int act = 0; act < learnRun.numMotors; act++) {
-                    outputFromLearningQuery[act] = constrainf(outputFromLearningQuery[act], 0.f, 1.f);
-                }
-            }
-
+                learningQueryState = LEARNING_QUERY_DONE; goto doMore;
             } else {
                 // update output from prober
                 for (int act = 0; act < indiRun.actNum; act++) {
