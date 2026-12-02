@@ -262,7 +262,7 @@ copy each occurrence.
 
 Waypoint mode specifics: the plan is the `positionWaypoints[]` table in
 `flight/pos_ctl.c`, or `positionWaypointsLong[]` (legs (-5,-5) to (+5,+5), fast
-legs at 5 m/s) with `position_waypoint_plan = 1`; latched when a plan starts. Edge handling (start at the first waypoint, resume, arrest
+legs at 5 m/s) with `position_waypoint_plan = 1`; latched when a plan starts. `position_velocity_ramp` (cm/s², 0 = off) rate-limits the velocity setpoint of the position loop (`posRampVelSp()` in `posGetAccSpNed()`), so a new leg does not step the acceleration setpoint; slowing down is not limited, and the ramp restarts from the velocity estimate after the tracker or a gap. Edge handling (start at the first waypoint, resume, arrest
 motion on switch-off, auto-off when finished) is in `updateWaypointMode()`.
 `core.c` only enables `WAYPOINT_MODE` on the rising edge of
 `BOXWAYPOINTS && POSITION_MODE`, so the auto-off sticks until the switch is cycled.

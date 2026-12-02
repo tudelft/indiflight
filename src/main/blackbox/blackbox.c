@@ -2968,6 +2968,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_HORIZONTAL_BODY_ITERM, "%d",  posProfile->horz_body_max_iterm);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_INTEGRAL_FRAME, "%d",  posProfile->integral_frame);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_WAYPOINT_PLAN, "%d",  posProfile->waypoint_plan);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_VELOCITY_RAMP, "%d",  posProfile->vel_ramp);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_PHI, "%d,%d,%d,%d,%d,%d,%d,%d,%d",
             posProfile->df_phi[0], posProfile->df_phi[1], posProfile->df_phi[2],
             posProfile->df_phi[3], posProfile->df_phi[4], posProfile->df_phi[5],

@@ -52,7 +52,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 7);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 8);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -76,6 +76,7 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->horz_body_max_iterm = 100;
         p->integral_frame = POSITION_INTEGRAL_FRAME_BODY;
         p->waypoint_plan = 0;
+        p->vel_ramp = 0;
         // DF model of the DarkO (was hardcoded in pos_att_df.c): PHI / 0.7 kg, k = 1.413e-6 / 0.7 kg on motors 0 and 1
         for (int j = 0; j < 9; j++) {
             p->df_phi[j] = 0;
@@ -328,6 +329,7 @@ void initPositionRuntime(void) {
     }
     posRuntime.integral_frame = frame;
     posRuntime.waypoint_plan = p->waypoint_plan;
+    posRuntime.vel_ramp = p->vel_ramp * 0.01f;
     for (int j = 0; j < 9; j++) {
         posRuntime.df_phi[j / 3][j % 3] = p->df_phi[j] * 1e-4f;
     }
@@ -770,12 +772,59 @@ void posGetVelSpNedFromSticks(void) {
     posSpNed.vel.V.Z = (normThrottle) > 0 ? (-normThrottle * posRuntime.vert_max_v_up) : (-normThrottle * posRuntime.vert_max_v_down);
 }
 
+// position_velocity_ramp: rate limit of the velocity setpoint (posSpNed.vel), so a new waypoint
+// or leg does not step the velocity setpoint and with it the acceleration setpoint (horz_d * step).
+// Slowing down is not limited: the previous setpoint is first shrunk to the new speed, and only
+// the remaining change (speeding up, turning) is limited to vel_ramp. So the ramp never delays
+// braking at a waypoint. It starts from the velocity estimate when the loop takes over (after
+// the trajectory tracker, the descend mode, or when disarmed).
+#define POS_VEL_RAMP_RESTART_US 100000
+static void posRampVelSp(timeUs_t current)
+{
+    static fp_vector_t velSpRamped;
+    static timeUs_t lastUs = 0;
+
+    const bool restart = (lastUs == 0) || (cmpTimeUs(current, lastUs) > POS_VEL_RAMP_RESTART_US)
+        || !ARMING_FLAG(ARMED);
+    const float dt = restart ? 0.f : cmpTimeUs(current, lastUs) * 1e-6f;
+    lastUs = current;
+
+    if (posRuntime.vel_ramp <= 0.f) {
+        velSpRamped = posSpNed.vel;
+        return;
+    }
+    if (restart) {
+        velSpRamped = velEstNed;
+    }
+
+    // slowing down is free
+    const float speedPrev = VEC3_LENGTH(velSpRamped);
+    const float speedNew = VEC3_LENGTH(posSpNed.vel);
+    if ((speedNew < speedPrev) && (speedPrev > 1e-6f)) {
+        VEC3_SCALAR_MULT(velSpRamped, speedNew / speedPrev);
+    }
+
+    // the rest of the change is limited
+    fp_vector_t delta = posSpNed.vel;
+    VEC3_SCALAR_MULT_ADD(delta, -1.0f, velSpRamped);
+    const float deltaLength = VEC3_LENGTH(delta);
+    const float maxDelta = posRuntime.vel_ramp * dt;
+    if (deltaLength > maxDelta) {
+        VEC3_SCALAR_MULT(delta, maxDelta / deltaLength);
+    }
+    VEC3_SCALAR_MULT_ADD(velSpRamped, 1.0f, delta);
+
+    posSpNed.vel = velSpRamped;
+}
+
 void posGetAccSpNed(timeUs_t current) {
     // if (cmpTimeUs(current, 6000000) > 0) {
     //     posSpNed.vel.V.X = 0.f;
     //     posSpNed.vel.V.Y = 10.f;
     //     posSpNed.vel.V.Z = 0.f;
     // }
+
+    posRampVelSp(current);
 
     // vel error = vel setpoint - vel estimate
     fp_vector_t velError = posSpNed.vel;

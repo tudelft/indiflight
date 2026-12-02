@@ -1384,6 +1384,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_POSITION_MAX_HORIZONTAL_BODY_ITERM, VAR_UINT16 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 5000 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, horz_body_max_iterm) },
     { PARAM_NAME_POSITION_INTEGRAL_FRAME,         VAR_UINT8 | PROFILE_POSITION_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_POSITION_INTEGRAL_FRAME }, PG_POSITION_PROFILE, offsetof(positionProfile_t, integral_frame) },
     { PARAM_NAME_POSITION_WAYPOINT_PLAN,          VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, POSITION_WAYPOINT_PLAN_COUNT - 1 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, waypoint_plan) },
+    { PARAM_NAME_POSITION_VELOCITY_RAMP,          VAR_UINT16 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 5000 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, vel_ramp) },
     { PARAM_NAME_POSITION_DF_PHI,                 VAR_INT16 | PROFILE_POSITION_VALUE | MODE_ARRAY, .config.array.length = 9, PG_POSITION_PROFILE, offsetof(positionProfile_t, df_phi) },
     { PARAM_NAME_POSITION_DF_K,                   VAR_UINT16 | PROFILE_POSITION_VALUE | MODE_ARRAY, .config.array.length = POSITION_DF_MAX_ACT, PG_POSITION_PROFILE, offsetof(positionProfile_t, df_k) },
     { PARAM_NAME_POSITION_MAX_TILT,               VAR_UINT8 | PROFILE_POSITION_VALUE, .config.minmaxUnsigned = { 0, 180 }, PG_POSITION_PROFILE, offsetof(positionProfile_t, max_tilt) },

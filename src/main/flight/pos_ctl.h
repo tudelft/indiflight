@@ -42,8 +42,8 @@ typedef enum {
     POSITION_INTEGRAL_FRAME_NED_HEADING, // NED integrator plus a horizontal heading-frame one (horz_body_i)
 } position_integral_frame_t;
 
-#define POSITION_DF_MAX_ACT 8
-#define POSITION_WAYPOINT_PLAN_COUNT 2 // position_waypoint_plan // actuators in the DF thrust model (position_df_k)
+#define POSITION_DF_MAX_ACT 8 // actuators in the DF thrust model (position_df_k)
+#define POSITION_WAYPOINT_PLAN_COUNT 2 // position_waypoint_plan
 
 typedef struct positionProfile_s {
     uint8_t horz_p; // m/s/s per m * 10
@@ -73,6 +73,7 @@ typedef struct positionProfile_s {
     uint16_t horz_body_max_iterm;  // cm/s, limit of the heading frame integrator
     uint8_t integral_frame;        // position_integral_frame_t
     uint8_t waypoint_plan;         // 0: positionWaypoints, 1: positionWaypointsLong (pos_ctl.c), latched when a plan starts
+    uint16_t vel_ramp;             // cm/s/s, rate limit of the velocity setpoint of the position loop, 0 = off (pos_ctl.c, posRampVelSp)
     // DF craft model (pos_att_df.c), per mass, so the absolute mass is not needed:
     int16_t df_phi[9];                     // 1/m * 1e4: aero model, row major 3x3 in the hover frame (spf = -|v| * PHI * v_body)
     uint16_t df_k[POSITION_DF_MAX_ACT];    // (m/s^2)/(rad/s)^2 * 1e9: thrust per omega^2 of each actuator along -z of the hover frame, 0 = not a thrust source. Set by the learner
@@ -98,6 +99,7 @@ typedef struct positionRuntime_s {
     float horz_body_max_iterm; // m/s
     position_integral_frame_t integral_frame;
     uint8_t waypoint_plan;
+    float vel_ramp; // m/s/s, 0 = off
     float df_phi[3][3]; // 1/m
     float df_k[POSITION_DF_MAX_ACT]; // (m/s^2)/(rad/s)^2
     float vert_p; // m/s/s per m

@@ -208,6 +208,7 @@
 #define PARAM_NAME_POSITION_MAX_HORIZONTAL_BODY_ITERM "position_max_horizontal_body_iterm"
 #define PARAM_NAME_POSITION_INTEGRAL_FRAME "position_integral_frame"
 #define PARAM_NAME_POSITION_WAYPOINT_PLAN "position_waypoint_plan"
+#define PARAM_NAME_POSITION_VELOCITY_RAMP "position_velocity_ramp"
 #define PARAM_NAME_POSITION_DF_PHI "position_df_phi"
 #define PARAM_NAME_POSITION_DF_K "position_df_k"
 #define PARAM_NAME_POSITION_MAX_TILT "position_max_tilt"

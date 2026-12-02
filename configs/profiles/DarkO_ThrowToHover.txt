@@ -406,6 +406,7 @@ set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the head
 set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY   # BODY: integral in the tilted hover frame, as before 2026-12. NED: in NED, NED_HEADING: plus heading frame (position_horizontal_body_i); kept through the trajectory tracker. Off with DF
 set position_waypoint_plan = 0   # 0: waypoint plan as before, 1: longer legs (-5,-5 to +5,+5), fast legs at 5 m/s (pos_ctl.c)
+set position_velocity_ramp = 0   # cm/s/s rate limit of the velocity setpoint, 0 = off (slowing down is not limited)
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
@@ -448,6 +449,7 @@ set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the head
 set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY
 set position_waypoint_plan = 0
+set position_velocity_ramp = 0
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
