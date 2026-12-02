@@ -31,13 +31,23 @@
 #include "flight/indi.h"
 #include "flight/pos_ctl.h"
 
+// controller during a phase of the learner query (learner_prober_control,
+// learner_null_control). Order of lookupTableLearnerControl.
+typedef enum learner_control_e {
+    LEARNER_CONTROL_OFF = 0,    // excitation only, INDI bypassed
+    LEARNER_CONTROL_FULL,       // normal INDI, excitation added on top of its commands
+    LEARNER_CONTROL_RATE,       // zero-rate control on top of the excitation: non-incremental,
+                                // no force control, limits leave room for the excitation
+} learner_control_t;
+
 // --- config
 typedef struct learnerConfig_s {
     uint8_t modeProbing;
     uint8_t modeFx;
     uint8_t modeAct;
     uint8_t modeHover;
-    uint16_t mixControlAfterMs;
+    uint8_t proberControl;      // learner_control_t, controller during the prober
+    uint16_t proberControlAfterMs; // ms after the prober start before proberControl is used (OFF until then)
     uint8_t initFromProfileFx;
     uint8_t initFromProfileAct;
     uint16_t actMask;
@@ -70,7 +80,7 @@ typedef struct learnerConfig_s {
     uint8_t fxIncremental;      // multirotor only. 1: identify effectiveness from increments (modular_drone), 0: global model (tailsitter branch)
     // nullspace excitation after the prober (6 motors only, opposite pairs 1+4, 2+5, 3+6)
     uint8_t nullEnable;         // 1: run it
-    uint8_t nullRateControl;    // 1: superimpose INDI zero-rate control (non-incremental, no force control)
+    uint8_t nullControl;        // learner_control_t, controller during the nullspace excitation
     uint16_t nullStepMs;        // ms, step duration per pair
     uint16_t nullRampMs;        // ms, ramp-down duration per pair
     uint16_t nullGapMs;         // ms, pause after each pair
@@ -106,7 +116,7 @@ typedef enum learning_probing_mode_e {
 typedef struct learningRuntime_s {
     bool initialized;
     bool filtersInitialized;
-    bool mixControl;
+    uint8_t control; // learner_control_t of the current query phase, see learnerQueryControl()
     int numActuators; // number of actuators (motors + servos)
     int numMotors; // number of motors
     int numServos; // number of servos
@@ -197,5 +207,8 @@ bool learnerQueryIsActive(void);
 bool learnerQueryActuatorSelected(int i);
 // true while the nullspace excitation runs (part of the query, after the prober)
 bool learnerNullExcitationIsActive(void);
-// true while INDI should do zero-rate control on top of the nullspace excitation
-bool learnerNullRateControlIsActive(void);
+// controller during the query: learner_control_t of the current phase
+// (only meaningful while learnerQueryIsActive())
+learner_control_t learnerQueryControl(void);
+// true while INDI should do zero-rate control on top of the excitation
+bool learnerQueryRateControlIsActive(void);

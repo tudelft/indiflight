@@ -73,14 +73,15 @@ learning_query_state_t learningQueryState = LEARNING_QUERY_IDLE;
 #define LEARNER_DEFAULT(multirotor, tailsitter) (multirotor)
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 8);
+PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 9);
 PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig, 
     .modeProbing = (uint8_t) (LEARN_PROBING_AFTER_CATAPULT | LEARN_PROBING_AFTER_THROW),
     // in-flight learning (LEARN_DURING_FLIGHT) is available, but off by default for all crafts
     .modeFx    = (uint8_t) (LEARN_DURING_PROBING),
     .modeAct   = (uint8_t) (LEARN_DURING_PROBING),
     .modeHover = (uint8_t) (LEARN_DURING_PROBING),
-    .mixControlAfterMs = 1000,
+    .proberControl = LEARNER_CONTROL_FULL,
+    .proberControlAfterMs = 1000,
     .initFromProfileFx = false,
     .initFromProfileAct = false,
     .actMask = 0xFFFF, // all motors and servos
@@ -111,7 +112,7 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .hardcodeG1Fy = 0,
     .fxIncremental = LEARNER_DEFAULT(true, false),
     .nullEnable = LEARNER_DEFAULT(true, false), // only runs with exactly 6 motors
-    .nullRateControl = true,
+    .nullControl = LEARNER_CONTROL_RATE,
     .nullStepMs = 75,
     .nullRampMs = 0,
     .nullGapMs = 25,
@@ -292,7 +293,7 @@ void initLearnerFilters(void) {
     // todo: implement servo filters
 
     learnRun.filtersInitialized = true;
-    learnRun.mixControl = false;
+    learnRun.control = LEARNER_CONTROL_OFF;
     learnRun.numMotors = m;
     learnRun.numServos = s;
 }
@@ -1562,10 +1563,11 @@ void testLearner(void) {
 // The pulse of a pair ends early when the gyro leaves a band around the rate
 // at its start (like the prober, a growing share of prober_gyro_max).
 //
-// With learner_null_rate_control, INDI runs on top of the excitation as rate
-// control to zero rates without force control and without increments (plain
-// dynamic inversion, see getMotorCommands). Its actuator limits leave room for
-// the excitation, so the excitation is never cut.
+// The controller during the sequence is learner_null_control. RATE (default):
+// INDI runs on top of the excitation as rate control to zero rates without
+// force control and without increments (plain dynamic inversion, see
+// getMotorCommands). Its actuator limits leave room for the excitation, so the
+// excitation is never cut.
 
 #define NULL_EXC_NUM_MOTORS 6
 #define NUM_TEST_NULL_VECS 3
@@ -1673,8 +1675,12 @@ bool learnerNullExcitationIsActive(void) {
     return isRunningNullExcitation && learnerQueryIsActive();
 }
 
-bool learnerNullRateControlIsActive(void) {
-    return learnerConfig()->nullRateControl && learnerNullExcitationIsActive();
+learner_control_t learnerQueryControl(void) {
+    return (learner_control_t) learnRun.control;
+}
+
+bool learnerQueryRateControlIsActive(void) {
+    return (learnRun.control == LEARNER_CONTROL_RATE) && learnerQueryIsActive();
 }
 
 static bool learnerMisaligned = false;
@@ -1822,7 +1828,7 @@ void runLearningQueryStateMachine(timeUs_t current) {
                 || post_launch_query_requested
             );
 
-    learnRun.mixControl = false;
+    learnRun.control = LEARNER_CONTROL_OFF;
 
 doMore:
     switch (learningQueryState) {
@@ -1887,6 +1893,7 @@ doMore:
         case LEARNING_QUERY_ACTIVE:
             if (isRunningNullExcitation) {
                 // after the prober: nullspace excitation (see runNullExcitation)
+                learnRun.control = config->nullControl;
                 if (runNullExcitation(current)) {
                     isRunningNullExcitation = false;
                     learningQueryState = LEARNING_QUERY_DONE; goto doMore;
@@ -1897,8 +1904,8 @@ doMore:
             // cycles through motors
             updateProber(current);
 
-            if (cmpTimeUs(current, proberRuntime.genStartTimeUs) > 1e3 * config->mixControlAfterMs) {
-                learnRun.mixControl = true;
+            if (cmpTimeUs(current, proberRuntime.genStartTimeUs) > 1e3 * config->proberControlAfterMs) {
+                learnRun.control = config->proberControl;
             }
 
             if (proberRuntime.isFinished) {
@@ -1907,7 +1914,6 @@ doMore:
                 if (config->nullEnable && initNullExcitationMotors()) {
                     startNullVec(current, 0);
                     isRunningNullExcitation = true;
-                    learnRun.mixControl = false;
                     goto doMore;
                 }
                 learningQueryState = LEARNING_QUERY_DONE; goto doMore;

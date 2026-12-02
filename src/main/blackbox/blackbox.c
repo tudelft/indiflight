@@ -2943,13 +2943,14 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_FX, "%d",  learnerConfig()->modeFx);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_ACT, "%d",  learnerConfig()->modeAct);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MODE_HOVER, "%d",  learnerConfig()->modeHover);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_MIX_CONTROL_AFTER_MS, "%d",  learnerConfig()->mixControlAfterMs);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_PROBER_CONTROL, "%d",  learnerConfig()->proberControl);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_PROBER_CONTROL_AFTER_MS, "%d",  learnerConfig()->proberControlAfterMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_INIT_FROM_PROFILE_FX, "%d",  learnerConfig()->initFromProfileFx);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT, "%d",  learnerConfig()->initFromProfileAct);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_ACT_MASK, "%d",  learnerConfig()->actMask);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_FX_INCREMENTAL, "%d",  learnerConfig()->fxIncremental);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_ENABLE, "%d",  learnerConfig()->nullEnable);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_RATE_CONTROL, "%d",  learnerConfig()->nullRateControl);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_CONTROL, "%d",  learnerConfig()->nullControl);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_STEP_MS, "%d",  learnerConfig()->nullStepMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_RAMP_MS, "%d",  learnerConfig()->nullRampMs);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_GAP_MS, "%d",  learnerConfig()->nullGapMs);

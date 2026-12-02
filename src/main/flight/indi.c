@@ -181,8 +181,8 @@ void indiController(timeUs_t current) {
 }
 
 #ifdef USE_LEARNER
-// --- rate control during the learner's nullspace excitation
-// (learner_null_rate_control, see runNullExcitation in learner.c)
+// --- rate control on top of the learner excitation (LEARNER_CONTROL_RATE,
+// learner_prober_control / learner_null_control)
 //
 // The controller runs as rate control to zero rates on top of the excitation:
 // - no attitude and no force setpoint, force rows of the effectiveness zeroed,
@@ -196,7 +196,7 @@ void indiController(timeUs_t current) {
 //
 // Not FAST_CODE, and NOINLINE to keep it out of the hot loops: ITCM is full.
 
-static NOINLINE void indiNullRateCtlSetpoints(void) {
+static NOINLINE void indiQueryRateCtlSetpoints(void) {
     indiRun.controlAttitude = false;
     indiRun.attSpNed = (fp_quaternion_t) { .w = 1.f, .x = 0.f, .y = 0.f, .z = 0.f };
     indiRun.spfSpBody = (fp_vector_t) { .V = { 0.f, 0.f, 0.f } };
@@ -206,7 +206,7 @@ static NOINLINE void indiNullRateCtlSetpoints(void) {
 
 // G1G2 is column-major with leading dimension MAXV. Must be called with
 // doIndi == false, so du_* are absolute u limits.
-static NOINLINE void indiNullRateCtlAllocation(float *G1G2, const float *du_min, float *du_max) {
+static NOINLINE void indiQueryRateCtlAllocation(float *G1G2, const float *du_min, float *du_max) {
     indiRun.dv[0] = 0.f;
     indiRun.dv[1] = 0.f;
     indiRun.dv[2] = 0.f;
@@ -222,12 +222,18 @@ static NOINLINE void indiNullRateCtlAllocation(float *G1G2, const float *du_min,
     }
 }
 
-static NOINLINE void indiNullRateCtlAddExcitation(void) {
+static NOINLINE void indiQueryRateCtlAddExcitation(void) {
     for (int i = 0; i < indiRun.actNum; i++) {
-        if (learnerQueryActuatorSelected(i) && (indiRun.actType[i] == INDI_ACT_TYPE_MOTOR)) {
+        if (!learnerQueryActuatorSelected(i)) {
+            continue;
+        }
+        if (indiRun.actType[i] == INDI_ACT_TYPE_MOTOR) {
             // never cut the excitation (the limits above should already ensure this)
             float d = constrainf(indiRun.d[i], 0.f, 1.f - outputFromLearningQuery[i]);
             indiRun.d[i] = constrainf(d + outputFromLearningQuery[i], 0.f, 1.f);
+        } else if (indiRun.actType[i] == INDI_ACT_TYPE_SERVO) {
+            // no room is reserved for servos
+            indiRun.d[i] = constrainf(indiRun.d[i] + outputFromLearningQuery[i], -1.f, 1.f);
         }
     }
 }
@@ -502,8 +508,8 @@ void getSetpoints(timeUs_t current) {
     }
 
 #ifdef USE_LEARNER
-    if (learnerNullRateControlIsActive()) {
-        indiNullRateCtlSetpoints();
+    if (learnerQueryRateControlIsActive()) {
+        indiQueryRateCtlSetpoints();
     }
 #endif
 }
@@ -833,12 +839,14 @@ void getMotorCommands(timeUs_t current) {
 #ifdef USE_LEARNER
     // The learner excitation is an actuator command: it sets d directly and
     // bypasses INDI, the linearization and the rpm loop. Unselected actuators
-    // are off. After learner_mix_control_after_ms the controller runs again
-    // and the excitation is added to its d instead (end of this function).
-    // During the nullspace excitation with learner_null_rate_control, the
-    // controller runs as rate control on top of it (indiNullRateCtl*).
-    const bool nullRateCtl = learnerNullRateControlIsActive();
-    if (learnerQueryIsActive() && !learnRun.mixControl && !nullRateCtl) {
+    // are off (LEARNER_CONTROL_OFF). With learner_prober_control /
+    // learner_null_control FULL, the controller runs normally and the
+    // excitation is added to its d (end of this function). With RATE, the
+    // controller runs as rate control on top of it (indiQueryRateCtl*).
+    const bool queryActive = learnerQueryIsActive();
+    const learner_control_t queryControl = queryActive ? learnerQueryControl() : LEARNER_CONTROL_OFF;
+    const bool queryRateCtl = (queryControl == LEARNER_CONTROL_RATE);
+    if (queryActive && (queryControl == LEARNER_CONTROL_OFF)) {
         for (int i = 0; i < MAXU; i++) {
             indiRun.d[i] = learnerQueryActuatorSelected(i) ? outputFromLearningQuery[i] : 0.f;
             indiRun.rpmControlRan[i] = false;
@@ -851,8 +859,8 @@ void getMotorCommands(timeUs_t current) {
     // use INDI only when in the air, solve linearized global problem otherwise
     bool doIndi = indiRun.useIncrement && (!isTouchingGround()) && ARMING_FLAG(ARMED);
 #ifdef USE_LEARNER
-    doIndi = doIndi && !nullRateCtl;
-    rpmValid = rpmValid && !nullRateCtl;
+    doIndi = doIndi && !queryRateCtl;
+    rpmValid = rpmValid && !queryRateCtl;
 #endif
 
     float spfz = 0.f;
@@ -1002,8 +1010,8 @@ void getMotorCommands(timeUs_t current) {
         du_pref[i] = indiRun.u_pref[i] - doIndi * indiRun.uState_fs[i];
     }
 #ifdef USE_LEARNER
-    if (nullRateCtl) {
-        indiNullRateCtlAllocation(G1G2, du_min, du_max);
+    if (queryRateCtl) {
+        indiQueryRateCtlAllocation(G1G2, du_min, du_max);
     }
 #endif
 
@@ -1075,7 +1083,7 @@ void getMotorCommands(timeUs_t current) {
 
 #ifdef USE_LEARNER
         // excitation on top of control, in actuator command space (see above)
-        if (learnRun.mixControl && learnerQueryIsActive() && learnerQueryActuatorSelected(i)) {
+        if ((queryControl == LEARNER_CONTROL_FULL) && learnerQueryActuatorSelected(i)) {
             float dLow = (indiRun.actType[i] == INDI_ACT_TYPE_SERVO) ? -1.f : 0.f;
             indiRun.d[i] = constrainf(indiRun.d[i] + outputFromLearningQuery[i], dLow, 1.f);
         }
@@ -1083,8 +1091,8 @@ void getMotorCommands(timeUs_t current) {
     }
 
 #ifdef USE_LEARNER
-    if (nullRateCtl) {
-        indiNullRateCtlAddExcitation();
+    if (queryRateCtl) {
+        indiQueryRateCtlAddExcitation();
     }
 #endif
 }

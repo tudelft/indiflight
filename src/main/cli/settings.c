@@ -496,6 +496,11 @@ static const char * const lookupTablePositionAttitudeMapping[] = {
 #endif
 
 #ifdef USE_LEARNER
+// order of learner_control_t
+static const char * const lookupTableLearnerControl[] = {
+    "OFF", "FULL", "RATE"
+};
+
 // order of prober_type_t
 static const char * const lookupTableProberType[] = {
     "STEPS", "STEPRAMPS", "NOISE", "ORTHO"
@@ -683,6 +688,7 @@ const lookupTableEntry_t lookupTables[] = {
 #endif
 #ifdef USE_LEARNER
     LOOKUP_TABLE_ENTRY(lookupTableProberType),
+    LOOKUP_TABLE_ENTRY(lookupTableLearnerControl),
 #endif
 #ifdef USE_LOCAL_POSITION
     LOOKUP_TABLE_ENTRY(lookupTablePositionAttitudeMapping),
@@ -1432,13 +1438,15 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_LEARNER_MODE_FX,           VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 3 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeFx) },
     { PARAM_NAME_LEARNER_MODE_ACT,          VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 3 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeAct) },
     { PARAM_NAME_LEARNER_MODE_HOVER,        VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 3 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, modeHover) },
-    { PARAM_NAME_LEARNER_MIX_CONTROL_AFTER_MS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, UINT16_MAX }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, mixControlAfterMs) },
+    // controller during the query phases: OFF, FULL, RATE (learner_control_t)
+    { PARAM_NAME_LEARNER_PROBER_CONTROL,    VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_LEARNER_CONTROL }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, proberControl) },
+    { PARAM_NAME_LEARNER_PROBER_CONTROL_AFTER_MS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, UINT16_MAX }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, proberControlAfterMs) },
     { PARAM_NAME_LEARNER_INIT_FROM_PROFILE_FX,  VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, initFromProfileFx) },
     { PARAM_NAME_LEARNER_INIT_FROM_PROFILE_ACT, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, initFromProfileAct) },
     { PARAM_NAME_LEARNER_ACT_MASK,          VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, UINT16_MAX }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, actMask) },
     { PARAM_NAME_LEARNER_FX_INCREMENTAL,    VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, fxIncremental) },
     { PARAM_NAME_LEARNER_NULL_ENABLE,       VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullEnable) },
-    { PARAM_NAME_LEARNER_NULL_RATE_CONTROL, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullRateControl) },
+    { PARAM_NAME_LEARNER_NULL_CONTROL,      VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_LEARNER_CONTROL }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullControl) },
     { PARAM_NAME_LEARNER_NULL_STEP_MS,      VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1000 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullStepMs) },
     { PARAM_NAME_LEARNER_NULL_RAMP_MS,      VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1000 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullRampMs) },
     { PARAM_NAME_LEARNER_NULL_GAP_MS,       VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1000 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullGapMs) },
