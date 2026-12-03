@@ -173,6 +173,9 @@ Also, you need to install
     apt install gdb-multiarch binutils-multiarch sshpass
 
 To flash, use either `remote_flash_dfu` or `remote_flash_swd`.
+In the configurator's local build panel (`start.py`), pick one of them as the make
+target; it shows `remote.env` and lets you edit it. The values go into shell commands
+unquoted, so they may not contain spaces, quotes or shell characters such as `$ ; & |`.
 
 #### Debugging
 
