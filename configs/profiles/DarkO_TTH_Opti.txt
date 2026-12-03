@@ -79,7 +79,7 @@ set gps_update_rate_hz = 15
 serial 0 262144 115200 57600 0 115200 # PI
 #serial 4 0 115200 57600 0 115200 # ???
 serial 5 64 115200 57600 0 115200 # RC
-serial 2 524288 115200 57600 0 115200 # HIL
+serial 6 524288 115200 57600 0 115200 # HIL
 serial 1 4194304 115200 57600 0 115200 # feetech servos
 
 # rx
@@ -162,25 +162,46 @@ set ekf_meas_delay = 0
 set ekf_height_source = 0
 set ekf_baro_rpm_coeff = 0
 
-# geofence (relative to whats hardcoded in local_pos.c:69)
-# this defines the soft-geofence (NN-deactivate/HOLD/DESCEND actions)
+# geofence
+# around table behind simona
+# geofence clear
+# geofence 519906000 43761000
+# geofence 519906000 43760000
+# geofence 519905000 43760000
+# geofence 519905000 43761000
+
+# huge
+# geofence clear
+# geofence 519950000 43770000
+# geofence 519950000 43750000
+# geofence 519850000 43750000
+# geofence 519850000 43770000
+
+# valkenburg
 geofence clear
-# geofence 519906550 43766450
-# geofence 519906550 43766050
-# geofence 519906300 43766050
-# geofence 519906300 43766450
+# geofence 521713359 44187540
+# geofence 521687918 44106114
+# geofence 521638078 44126769
+# geofence 521671689 44220485
+
+# valkenburg big
+geofence clear
+# geofence 521698745 44098315
+# geofence 521619136 44130668
+# geofence 521660904 44273436
+# geofence 521738617 44237505
 
 # meter over WGS ellipsoid! not over ground TODO
 set geofence_max_altitude = 120
 
 # meter if violated geofence by this amount --> hard kill
-set geofence_hard_offset = 10
+set geofence_hard_offset = 3
 
 # number of continuous violating GPS samples before triggering soft/hard geofence
-set geofence_grace_count = 3
+set geofence_grace_count = 5
 
 # seconds of soft-violation without further input sticks/setpoint before descend is initiated
-set geofence_descend_delay = 20
+set geofence_descend_delay = 10
 
 
 # filter setups
@@ -236,8 +257,8 @@ indiprofile 0
 
 # --- attitude control config and limits ---
 # Attitude: (deg/s/s) / (deg) * 10    Rate: (deg/s/s) / (deg/s)*10
-set indi_attitude_gains = 300, 300, 300
-set indi_rate_gains     =  100,  100,  100
+set indi_attitude_gains = 400, 300, 400
+set indi_rate_gains     =  100, 100, 100
 # set indi_attitude_gains = 500, 500, 500
 # set indi_rate_gains     =  180,  180,  180
 # set indi_attitude_gains = 200, 200, 200
@@ -247,13 +268,13 @@ set indi_rate_gains     =  100,  100,  100
 # set indi_rate_gains     =  140,  75,  75
 
 # attitude controller limits: (deg/s)
-set indi_attitude_max_tilt_rate = 600
+set indi_attitude_max_tilt_rate = 800
 set indi_attitude_max_yaw_rate = 200
 
 # --- manual flight config and limits ---
 set indi_manual_max_upwards_accel = 30   # N/kg (or 255 to set to max possible)
 set indi_manual_max_tilt = 45            # deg
-set indi_manual_use_coordinated_yaw = 0  # ?
+set indi_manual_use_coordinated_yaw = 1  # ?
 
 # --- indi config ---
 set indi_use_increment = 1
@@ -391,11 +412,11 @@ positionprofile 0
 
 # gains * 10
 set position_horizontal_p = 25
-set position_horizontal_i = 10
+set position_horizontal_i = 5
 set position_horizontal_d = 22
-set position_vertical_p = 214
+set position_vertical_p = 10
 set position_vertical_i = 5
-set position_vertical_d = 83
+set position_vertical_d = 15
 
 # max velocities in cm/s and cm/s^2
 set position_max_horizontal_speed = 1500
