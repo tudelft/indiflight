@@ -67,6 +67,18 @@ SIM_ARG_RE = re.compile(r"^[A-Za-z0-9_.:/=+,-]+$")
 # Set by entrypoint.sh / the daemon itself; a duplicate would make argparse fail or point elsewhere
 RESERVED_SIM_ARGS = ("--sil", "--sil-profile-txt", "--hil")
 MAX_SIM_ARGS = 32
+# make goals a build can run instead of the default hex: build, upload over SSH and flash on a
+# companion computer (make/remote_flash.mk), configured by remote.env in the repo root
+REMOTE_TARGETS = ("remote_flash_swd", "remote_flash_dfu")
+REMOTE_ENV = os.path.join(REPO, "remote.env")
+# remote_flash.mk pastes these into shell commands unquoted, so only characters without
+# meaning to the shell or make are accepted
+REMOTE_ENV_FIELDS = {
+    "REMOTE_IP": re.compile(r"^[A-Za-z0-9.-]+$"),
+    "REMOTE_USER": re.compile(r"^[A-Za-z0-9._-]+$"),
+    "REMOTE_PASSWORD": re.compile(r"^[A-Za-z0-9._@%+=:,/^!-]+$"),
+}
+REMOTE_ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[:?]?=\s*(.*?)\s*$")
 TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".config", "indiflight-builder", "token")
 
 
@@ -128,6 +140,42 @@ def list_configs(kind):
     if kind == "sims":
         names = [n for n in names if is_sim_script(os.path.join(d, n + ext))]
     return sorted(names)
+
+
+def read_remote_env():
+    """Variables of remote.env (make syntax, comments skipped), or None if there is none."""
+    try:
+        with open(REMOTE_ENV, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return None
+    values = {}
+    for line in lines:
+        m = REMOTE_ENV_LINE_RE.match(line)
+        if m and not line.lstrip().startswith("#"):
+            values[m.group(1)] = m.group(2)
+    return values
+
+
+def write_remote_env(values):
+    """Set the given variables in remote.env, keeping its other lines."""
+    try:
+        with open(REMOTE_ENV, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    todo = dict(values)
+    for i, line in enumerate(lines):
+        m = REMOTE_ENV_LINE_RE.match(line)
+        if m and not line.lstrip().startswith("#") and m.group(1) in todo:
+            lines[i] = "%s=%s" % (m.group(1), todo.pop(m.group(1)))
+    lines += ["%s=%s" % kv for kv in todo.items()]
+    tmp = REMOTE_ENV + ".tmp"
+    # holds a password: readable by the user only (the container reads it as root)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, REMOTE_ENV)
 
 
 def is_sim_script(path):
@@ -279,6 +327,9 @@ class Job:
         self.debug = req.get("debug")
         self.extra_flags = req.get("extraFlags") or ""
         self.clean = bool(req.get("clean"))
+        self.target = req.get("target")  # one of REMOTE_TARGETS, or None for the hex
+        # make echoes the remote_flash.mk recipes, password included
+        self.secret = (read_remote_env() or {}).get("REMOTE_PASSWORD") if self.target else None
         self.git = {k: git[k] for k in ("commit", "describe", "dirty")}
         self.state = "queued"
         self.created_at = now_iso()
@@ -309,6 +360,7 @@ class Job:
             "state": self.state,
             "board": self.board,
             "profile": self.profile,
+            "target": self.target,
             "custom": {"board": self.board_text is not None, "profile": self.profile_text is not None},
             "git": dict(self.git),
             "createdAt": self.created_at,
@@ -320,6 +372,8 @@ class Job:
         }
 
     def log(self, line, stream="meta"):
+        if self.secret:
+            line = line.replace(self.secret, "********")
         with self.cond:
             self.events.append(("log", {"line": line, "stream": stream}))
             self.cond.notify_all()
@@ -465,10 +519,11 @@ class Builder:
             self._run_phases(job)
             job.exit_code = 0
             self._collect_artifacts(job)
-            # entrypoint.sh on older branches exits 0 even when make fails
-            if not any(a["kind"] == "hex" for a in job.artifacts):
+            # entrypoint.sh on older branches exits 0 even when make fails.
+            # The remote targets build only the ELF or DFU they upload.
+            if not job.target and not any(a["kind"] == "hex" for a in job.artifacts):
                 raise RuntimeError("make exited 0 but produced no .hex")
-            job.log("Build finished successfully")
+            job.log("Flashed on the companion computer" if job.target else "Build finished successfully")
             job.set_state("success")
         except Cancelled:
             job.error = "Cancelled"
@@ -510,7 +565,11 @@ class Builder:
         job.set_state("building")
         # YES=y: the default 'hex' goal depends on check_dirty, which otherwise
         # prompts on stdin (dirty tree or uncleaned obj dir) and aborts without a tty.
-        rc = self._docker_run(job, board, profile, mounts, ["PROGRESS=y", "YES=y"])
+        goals = [job.target] if job.target else []
+        if job.target:
+            job.log("Make target %s: build, upload and flash on %s" % (
+                job.target, (read_remote_env() or {}).get("REMOTE_IP", "?")))
+        rc = self._docker_run(job, board, profile, mounts, ["PROGRESS=y", "YES=y"] + goals)
         self._check_cancel(job)
         if rc != 0:
             job.exit_code = rc
@@ -828,10 +887,21 @@ class Builder:
         for name in sorted(os.listdir(d)):
             if name in known or not NAME_RE.match(name):
                 continue
+            path = os.path.join(d, name)
             try:
-                fd = os.open(os.path.join(d, name), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                lst = os.lstat(path)
             except OSError:
-                continue  # symlink (ELOOP), vanished, or unreadable
+                continue
+            if not stat.S_ISREG(lst.st_mode) or lst.st_mtime < job.started_ts - 2:
+                continue  # link, directory, or from an earlier job
+            try:
+                fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            except PermissionError:
+                job.log("Log logs-mockup/%s is not readable by this user (owned by root?). Fix with: "
+                        "sudo chown -R $USER logs-mockup" % name)
+                continue
+            except OSError:
+                continue  # symlink (ELOOP) or vanished
             with os.fdopen(fd, "rb") as src:
                 st = os.fstat(src.fileno())
                 if not stat.S_ISREG(st.st_mode) or st.st_mtime < job.started_ts - 2:
@@ -1052,6 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
                 "git": git_info(), "docker": docker_status(b.image), "simDocker": docker_status(b.sil_image),
                 "activeJob": active.id if active else None,
                 "activeJobKind": active.kind if active else None,
+                "remoteTargets": list(REMOTE_TARGETS),
             })
         if method == "GET" and p == ["configs"]:
             return self._json(200, {kind: list_configs(kind) for kind in CONFIG_DIRS})
@@ -1061,6 +1132,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "Unknown %s config: %s" % (p[1][:-1], p[2]))
             with open(path, "rb") as f:
                 return self._send(200, f.read(), "text/plain; charset=utf-8")
+        if p == ["remote-env"]:
+            if method == "GET":
+                values = read_remote_env()
+                return self._json(200, {"path": REMOTE_ENV, "exists": values is not None, "values": values or {}})
+            return self._json(200, self._save_remote_env(self._read_json()))
         if p == ["builds"]:
             if method == "GET":
                 return self._json(200, b.summaries())
@@ -1117,6 +1193,21 @@ class Handler(BaseHTTPRequestHandler):
         return req
 
     @staticmethod
+    def _save_remote_env(body):
+        values = body.get("values")
+        if not isinstance(values, dict) or not values:
+            raise ApiError(400, "values must be an object")
+        for key, value in values.items():
+            pattern = REMOTE_ENV_FIELDS.get(key)
+            if pattern is None:
+                raise ApiError(400, "Unknown remote.env variable: %r" % (key,))
+            if not isinstance(value, str) or not pattern.match(value):
+                raise ApiError(400, "%s: empty or unsupported characters (the Makefile passes it to the "
+                                    "shell unquoted; allowed: %s)" % (key, pattern.pattern[2:-3]))
+        write_remote_env(values)
+        return {"path": REMOTE_ENV, "exists": True, "values": read_remote_env()}
+
+    @staticmethod
     def _parse_debug(body):
         debug = body.get("debug")
         if debug not in (None, "INFO", "GDB"):
@@ -1139,6 +1230,18 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(clean, bool):
             raise ApiError(400, "clean must be a boolean")
         req["clean"] = clean
+        target = body.get("target")
+        if target is not None and target not in REMOTE_TARGETS:
+            raise ApiError(400, "target must be one of %s or null" % ", ".join(REMOTE_TARGETS))
+        if target:
+            env = read_remote_env() or {}
+            missing = [k for k in REMOTE_ENV_FIELDS if not env.get(k)]
+            if missing:
+                raise ApiError(400, "remote.env lacks %s" % ", ".join(missing))
+            bad = [k for k, pattern in REMOTE_ENV_FIELDS.items() if not pattern.match(env[k])]
+            if bad:
+                raise ApiError(400, "remote.env: unsupported characters in %s" % ", ".join(bad))
+        req["target"] = target
         return self._start(req, Job)
 
     def _create_sim(self, body):

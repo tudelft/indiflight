@@ -503,7 +503,8 @@ bool blackboxDeviceOpen(void)
 
         snprintf(blackboxSITLFile.filename, sizeof(blackboxSITLFile.filename), "%s/%s%05d%s", LOGFILE_DIR, LOGFILE_PREFIX, maxLogNumber + 1, LOGFILE_SUFFIX);
 
-        blackboxSITLFile.fd = open(blackboxSITLFile.filename, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+        blackboxSITLFile.fd = open(blackboxSITLFile.filename, O_WRONLY | O_CREAT | O_TRUNC,
+                                    S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);  // readable outside a root container
         if (blackboxSITLFile.fd != -1) {
             blackboxMaxHeaderBytesPerIteration = BLACKBOX_TARGET_HEADER_BUDGET_PER_ITERATION;
             return true;

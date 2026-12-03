@@ -11,6 +11,10 @@ if [[ -z ${SIM} ]]; then
     exit 1
 fi
 
+# The container runs as root. Hand the logs to the owner of the working tree, so that
+# start.py and the user outside can read, move and delete them.
+trap 'chown -R "$(stat -c %u:%g /indiflight)" /indiflight/logs-mockup 2>/dev/null || true' EXIT
+
 # source /opt/ros/humble/setup.bash
 # source /uros_ws/install/local_setup.bash
 # export RMW_IMPLEMENTATION=rmw_microxrcedds
