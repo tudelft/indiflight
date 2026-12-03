@@ -51,7 +51,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 2);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 3);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -77,8 +77,10 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->use_spf_attenuation = 1;
         p->stick_takeover = 1;
 #if defined(INDI_IS_TAILSITTER) || defined(LEARNER_IS_TAILSITTER)
+        p->spf_attenuation_vert_weight = 255; // match vertical spf only
         p->attitude_mapping = POSITION_ATTITUDE_MAPPING_DF;
 #else
+        p->spf_attenuation_vert_weight = 2;
         p->attitude_mapping = POSITION_ATTITUDE_MAPPING_NDI;
 #endif
     }
@@ -235,6 +237,7 @@ void initPositionRuntime(void) {
     posRuntime.weathervane_p = p->weathervane_p * 0.1f;
     posRuntime.weathervane_min_v = p->weathervane_min_v * 0.01f;
     posRuntime.use_spf_attenuation = (bool) p->use_spf_attenuation;
+    posRuntime.spf_attenuation_vert_weight = (float) MAX(p->spf_attenuation_vert_weight, 1);
     posRuntime.stick_takeover = (bool) p->stick_takeover;
 
     posRuntime.attitude_mapping = (position_attitude_mapping_t) p->attitude_mapping;

@@ -95,22 +95,28 @@ void posGetAttSpNedAndSpfSpBody(timeUs_t current) {
     VEC3_NORMALIZE(zSp);
 
     if (posRuntime.use_spf_attenuation) {
-        // if we havent reached out attitude yet, we may need to reduce thrust
+        // if we havent reached our attitude yet, we may need to reduce thrust
         // setpoint to avoid thrusting into the wrong direction.
-        // This is done by trying to match the thrust along z-axis, but limiting
-        // the total thrust to the total thrust commanded
+        //
+        // The thrust T can only act along the current thrust axis -zB, so pick
+        // the T in [0, Tsp] that minimises the weighted spf error
+        //     (-T zB - spfSpNed)^T W (-T zB - spfSpNed),  W = diag(1, 1, w),
+        // with spfSpNed = -Tsp zSp:
+        //     T = Tsp * (zB^T W zSp) / (zB^T W zB)
+        // w = 1:   T = Tsp * dot(zB, zSp), plain projection onto the thrust axis.
+        // w -> oo: T = Tsp * zSp_z / zB_z, match the vertical spf only (this
+        //          never attenuates when tilted further than the setpoint, even
+        //          if the horizontal thrust points the opposite way).
+        // w > 1 trades a little altitude for much less horizontal thrust in the
+        // wrong direction.
         fp_quaternion_t qHover;
         getHoverAttitudeQuaternion(&qHover);
         fp_vector_t zB = quatRotMatCol(&qHover, 2);
 
-        float ratio;
-        if (fabsf(zB.V.Z) < 1e-6f) {
-            ratio = (zSp.V.Z > 0.f) ? 1.f : -1.f;
-        } else {
-            ratio = zSp.V.Z / zB.V.Z;
-        }
-        ratio = constrainf(ratio, 0.f, 1.f);
-        spfSpBodyFromPos.V.Z *= ratio;
+        const float w = posRuntime.spf_attenuation_vert_weight;
+        const float num = zB.V.X * zSp.V.X + zB.V.Y * zSp.V.Y + w * zB.V.Z * zSp.V.Z;
+        const float den = zB.V.X * zB.V.X  + zB.V.Y * zB.V.Y  + w * zB.V.Z * zB.V.Z; // >= 1 since |zB| = 1, w >= 1
+        spfSpBodyFromPos.V.Z *= constrainf(num / den, 0.f, 1.f);
     }
 
     if (!posSpNed.trackPsi) {

@@ -54,6 +54,7 @@ typedef struct positionProfile_s {
     uint8_t weathervane_p; // deg/s per deg * 10
     uint16_t weathervane_min_v; // cm/s min speed to use weathervaneing
     uint8_t use_spf_attenuation;  // bool: enable correcting thrust setpoint if target attitude has not yet been reached
+    uint8_t spf_attenuation_vert_weight; // weight of vertical vs. horizontal spf error in the attenuation. 1: least squares, 255: match vertical spf only
     uint8_t stick_takeover;       // bool: moving the sticks while armed aborts automatic flight (manual takeover)
     uint8_t attitude_mapping;     // position_attitude_mapping_t: acceleration setpoint to attitude/thrust (pos_att_*.c)
     // --- inaccessible from CLI / dump files for now
@@ -89,6 +90,7 @@ typedef struct positionRuntime_s {
     float weathervane_p; // deg/s per deg
     float weathervane_min_v; // m/s min speed to use weathervaneing
     bool use_spf_attenuation;
+    float spf_attenuation_vert_weight;
     bool stick_takeover;
     position_attitude_mapping_t attitude_mapping;
     bool arrest_motion; // if true, command zero velocity until it is reached
