@@ -68,6 +68,7 @@ struct bbs {
     size_t *log_starts; size_t n_logs, cap_logs;
 
     int memfd;
+    double in_ms; bool in_ms_set;  // arrival time of the bytes being fed (bbs_set_time)
 };
 
 static __thread bbs_t *cur;  // the instance being decoded: the parser callbacks have no user pointer
@@ -78,6 +79,9 @@ static double now_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1e3 + t.tv_nsec * 1e-6;
 }
+
+// when the bytes being processed arrived: not the time they are processed, which lags behind during a decode
+static double arrival_ms(const bbs_t *b) { return b->in_ms_set ? b->in_ms : now_ms(); }
 
 static uint16_t crc16(const uint8_t *p, size_t n)
 {
@@ -366,7 +370,7 @@ static void discontinuity(bbs_t *b)
 
 static void register_log(bbs_t *b)
 {
-    b->last_header_ms = now_ms();
+    b->last_header_ms = arrival_ms(b);
     b->st.logs++;
     if (b->n_logs == b->cap_logs) {
         size_t cap = b->cap_logs ? b->cap_logs * 2 : 8;
@@ -467,7 +471,7 @@ static void header_copy_complete(bbs_t *b)
      * The same header means the same log, unless no header has been seen for a while: the copies come every
      * few seconds, so then logging stopped in between and this is another log (whose own header was lost).
      */
-    const double now = now_ms();
+    const double now = arrival_ms(b);
     const bool stale = now - b->last_header_ms > b->cfg.header_gap_ms;
     b->last_header_ms = now;
     if (b->hdr_done && !stale && b->hdr_len == b->hc_len && memcmp(b->hdr, b->hc, b->hc_len) == 0) return;
@@ -571,6 +575,12 @@ void bbs_feed(bbs_t *b, const uint8_t *data, size_t len)
 }
 
 /* ---------------------------------------------------------------- API */
+
+void bbs_set_time(bbs_t *b, double t_ms)
+{
+    b->in_ms = t_ms;
+    b->in_ms_set = true;
+}
 
 bbs_t *bbs_create(const bbs_config_t *cfg)
 {

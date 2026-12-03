@@ -38,6 +38,25 @@ static uint8_t *ring;
 static _Atomic size_t ring_head, ring_tail;  // head written by reader, tail by decoder
 static _Atomic uint64_t ring_dropped;        // bytes the decoder was too slow for
 static _Atomic int reader_done;
+
+/*
+ * Arrival times: the reader stamps the ring position where bytes arrived (at most one stamp per STAMP_MS), so
+ * that the decoder can tell a pause in the stream from a pause in its own processing (a slow decode). The
+ * header gap that separates logs (-g) is measured with these. With backpressure (files, pipes) the time the
+ * reader waits for ring space does not count: the source was not pausing then, the decoder was behind.
+ */
+#define STAMP_SIZE 4096u  // power of two; 40 s of stamps at one per STAMP_MS
+#define STAMP_MS 10.0
+typedef struct { size_t pos; double ms; } stamp_t;
+static stamp_t stamps[STAMP_SIZE];
+static _Atomic size_t stamp_head, stamp_tail;
+
+static double mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec * 1e-6;
+}
 static volatile sig_atomic_t stop;
 
 static int fd = -1;
@@ -223,6 +242,7 @@ static void *reader_thread(void *arg)
     }
 
     uint8_t tmp[8192];
+    double last_stamp = -1e9, waited = 0;
     while (!stop) {
         struct pollfd p = { .fd = fd, .events = POLLIN };
         int r = poll(&p, 1, 100);
@@ -234,15 +254,28 @@ static void *reader_thread(void *arg)
 
         size_t head = atomic_load_explicit(&ring_head, memory_order_relaxed);
         size_t tail = atomic_load_explicit(&ring_tail, memory_order_acquire);
-        while (backpressure && !stop && RING_SIZE - (head - tail) < (size_t) n) {
-            nanosleep(&(struct timespec){ 0, 200000 }, NULL);
-            tail = atomic_load_explicit(&ring_tail, memory_order_acquire);
+        if (backpressure && RING_SIZE - (head - tail) < (size_t) n) {
+            const double w0 = mono_ms();
+            while (!stop && RING_SIZE - (head - tail) < (size_t) n) {
+                nanosleep(&(struct timespec){ 0, 200000 }, NULL);
+                tail = atomic_load_explicit(&ring_tail, memory_order_acquire);
+            }
+            waited += mono_ms() - w0;
         }
         if (RING_SIZE - (head - tail) < (size_t) n) {  // full: drop; the CRC layer sees it as a gap
             atomic_fetch_add(&ring_dropped, (uint64_t) n);
             continue;
         }
         for (ssize_t i = 0; i < n; i++) ring[(head + i) & (RING_SIZE - 1)] = tmp[i];
+        // stamp before publishing the bytes, so the decoder sees the stamp with them. Stamps full: the bytes
+        // count as arrived with the previous stamp.
+        const double t = mono_ms() - waited;
+        const size_t sh = atomic_load_explicit(&stamp_head, memory_order_relaxed);
+        if (t - last_stamp >= STAMP_MS && sh - atomic_load_explicit(&stamp_tail, memory_order_acquire) < STAMP_SIZE) {
+            stamps[sh & (STAMP_SIZE - 1)] = (stamp_t){ head, t };
+            atomic_store_explicit(&stamp_head, sh + 1, memory_order_release);
+            last_stamp = t;
+        }
         atomic_store_explicit(&ring_head, head + n, memory_order_release);
     }
     atomic_store(&reader_done, 1);
@@ -353,6 +386,15 @@ int main(int argc, char **argv)
                 size_t i = tail & (RING_SIZE - 1);
                 size_t n = RING_SIZE - i;
                 if (n > head - tail) n = head - tail;
+                // the stamps up to here give the arrival time; the next one ends this piece
+                size_t st = atomic_load_explicit(&stamp_tail, memory_order_relaxed);
+                const size_t sh = atomic_load_explicit(&stamp_head, memory_order_acquire);
+                while (st != sh && stamps[st & (STAMP_SIZE - 1)].pos <= tail) {
+                    bbs_set_time(b, stamps[st & (STAMP_SIZE - 1)].ms);
+                    st++;
+                }
+                atomic_store_explicit(&stamp_tail, st, memory_order_release);
+                if (st != sh && stamps[st & (STAMP_SIZE - 1)].pos - tail < n) n = stamps[st & (STAMP_SIZE - 1)].pos - tail;
                 bbs_feed(b, ring + i, n);
                 tail += n;
             }

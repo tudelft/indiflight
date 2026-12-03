@@ -30,7 +30,7 @@ typedef struct {
     uint32_t decode_every_bytes;  // decode when this many undecoded bytes are buffered, 0 = 65536
     int32_t max_iter_jump;        // plausibility gate for rows after a gap, 0 = 50000 iterations
     int64_t max_dt_us;            // same, in microseconds, 0 = 30 s
-    int32_t header_gap_ms;        // a header (copy) arriving after this long without any header is a new log, 0 = 6000
+    int32_t header_gap_ms;        // a header (copy) arriving (see bbs_set_time) after this long without any header is a new log, 0 = 6000
     int library_stderr;           // nonzero: let the parser print its diagnostics (they are silenced by default)
     // optional: called after a decode with the rows that were just appended (n_cols values each)
     void (*on_rows)(void *user, const int64_t *rows, size_t n_rows, size_t n_cols);
@@ -65,6 +65,9 @@ void bbs_destroy(bbs_t *b);
 
 // Feed raw bytes from the serial port, in chunks of any size.
 void bbs_feed(bbs_t *b, const uint8_t *data, size_t len);
+// The arrival time (CLOCK_MONOTONIC, ms) of the bytes fed next, for header_gap_ms. Without it the time of the
+// bbs_feed() call is used, which is late by however long decoding held up the caller.
+void bbs_set_time(bbs_t *b, double t_ms);
 // Decode what is buffered now (also done automatically by bbs_feed).
 void bbs_decode(bbs_t *b);
 
