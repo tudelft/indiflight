@@ -98,6 +98,17 @@ These flags are set in the profile build-flag headers (for example HexDemo):
 - On the local venv (`~/.indiflight-venv`), numba fails to import with NumPy > 2.0.
   For offline checks of craft parameters, stub `numba.njit` as a pass-through
   decorator on `PYTHONPATH`. That is slow, but fine for one-off evaluations.
+- **Always keep the raw blackbox logs (`.BFL`) of every SIL run you make, and hand
+  them to the user with your results.** The user wants them for every run, also
+  when you analyse in-process state (ctypes reads of the `.so`) instead. Keep SIL
+  logging on (`setLogging(True)`, which is the default in the `example*Sim.py` scripts
+  unless `--no-sil-log` is passed). Copy each log to a name that says which run it is,
+  and give the user the full paths. A rerun only to get the logs wastes time.
+- The SIL writes `eeprom.bin` and `logs-mockup/LOG*.BFL` into the **current working
+  directory**. To run several sims in parallel, give each its own working directory,
+  or they overwrite each other's EEPROM and logs.
+- A log ends at the last flush, without an "End of log" marker. Check the decoded
+  duration (`indiflight_log_tools.IndiflightLog(f).data['timeS']`) before handing it over.
 
 ## Running through the configurator's daemon (`start.py`)
 
