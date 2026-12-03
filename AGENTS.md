@@ -118,9 +118,9 @@ host without `USE_TRAJECTORY_TRACKER`. SIL check (about 25 s, prints the
 error against the true wind):
 
 ```sh
-make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y
+make TARGET=MOCKUP PROFILE=DarkO_TTH_Opti YES=y
 python support/simulation/windSpinTailsitterSim.py --sil obj/main/indiflight_MOCKUP.so \
-    --sil-profile-txt configs/profiles/DarkO_ThrowToHover.txt --throw --no-vis --no-real-time \
+    --sil-profile-txt configs/profiles/DarkO_TTH_Opti.txt --throw --no-vis --no-real-time \
     --wind 0 3 0 --spin-dirs both --analyse
 ```
 

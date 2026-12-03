@@ -6,7 +6,7 @@ plan, as windWaypointCampaign.py), cut its blackbox log into the serial packets 
 exactly as on the companion. Then compare the final fit with the simulated craft: the lift terms
 Cxu (Phi 0,0) and Czu (Phi 2,0) first, the wind speed, phi, d0 and the rest of Phi.
 
-  make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y      # repo root
+  make TARGET=MOCKUP PROFILE=DarkO_TTH_Opti YES=y      # repo root
   make -C support/companion/bbstream                       # bbstream_cli
   python support/companion/aero_id/sim_aero_id.py --winds "0,3,0;2,2,0;-3,0,0;0,-1.5,0" --jobs 4
 
@@ -159,7 +159,7 @@ def main():
     p.add_argument("--out", default=os.path.join(REPO, "obj", "sim_aero_id"), help="Run directories")
     p.add_argument("--jobs", type=int, default=2)
     p.add_argument("--lib", default=os.path.join(REPO, "obj", "main", "indiflight_MOCKUP.so"))
-    p.add_argument("--profile", default=os.path.join(REPO, "configs", "profiles", "DarkO_ThrowToHover.txt"))
+    p.add_argument("--profile", default=os.path.join(REPO, "configs", "profiles", "DarkO_TTH_Opti.txt"))
     p.add_argument("--sim-args", default="--throw --learn",
                    help="Arguments for windSpinTailsitterSim.py (one string), e.g. '--hover-time 20 --spin-dirs none' "
                         "for a ground takeoff, hover and the waypoints, without throw, prober and spin")
@@ -177,7 +177,7 @@ def main():
     winds = [[float(v) for v in w.split(",")] for w in args.winds.split(";") if w.strip()]
     bbstream = find_bbstream(args.bbstream)
     if not os.path.isfile(args.lib):
-        sys.exit(f"{args.lib} not found: make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y")
+        sys.exit(f"{args.lib} not found: make TARGET=MOCKUP PROFILE=DarkO_TTH_Opti YES=y")
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
         results = list(ex.map(lambda w: one(w, args, bbstream), winds))
     oks = [report(r, args.tol) for r in results]

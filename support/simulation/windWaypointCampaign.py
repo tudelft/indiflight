@@ -15,7 +15,7 @@
 #
 # More commands to reproduce the experiments: windWaypointCampaign.md
 #
-# Example (after `make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y`):
+# Example (after `make TARGET=MOCKUP PROFILE=DarkO_TTH_Opti YES=y`):
 #   python support/simulation/windWaypointCampaign.py --jobs 4
 #   python support/simulation/windWaypointCampaign.py --modes learn_off --winds 0,3,0 --waypoint-time 60
 #
@@ -152,7 +152,7 @@ def table(results):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--lib", default=os.path.join(REPO, "obj/main/indiflight_MOCKUP.so"), help="SIL library")
-    p.add_argument("--profile", default=os.path.join(REPO, "configs/profiles/DarkO_ThrowToHover.txt"), help="Profile for the SIL")
+    p.add_argument("--profile", default=os.path.join(REPO, "configs/profiles/DarkO_TTH_Opti.txt"), help="Profile for the SIL")
     p.add_argument("--out", default=None, help="Output directory. Default: logs-campaign/<timestamp> below the current directory")
     p.add_argument("--jobs", type=int, default=4, help="Simulations in parallel")
     p.add_argument("--modes", nargs="+", choices=list(MODES), default=list(MODES), help="Learner modes to run")
@@ -175,7 +175,7 @@ if __name__ == "__main__":
     if any(len(w) != 3 for w in args.winds):
         p.error("--winds needs N,E,D triples")
     if not os.path.isfile(args.lib):
-        p.error(f"{args.lib} not found. Build it: make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y")
+        p.error(f"{args.lib} not found. Build it: make TARGET=MOCKUP PROFILE=DarkO_TTH_Opti YES=y")
 
     runs = build_runs(args)
     if args.dry_run:

@@ -1,4 +1,4 @@
-# DarkO_ThrowToHover, but serial 0 streams the blackbox to the companion (bbstream / aero_id,
+# DarkO_TTH_Opti, but serial 0 streams the blackbox to the companion (bbstream / aero_id,
 # support/companion/README.md) instead of the Pi telemetry: no position input from the Pi.
 
 ###############

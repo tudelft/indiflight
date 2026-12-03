@@ -15,10 +15,10 @@
 # is turned so that its fast legs are flown into the estimated wind. The log is
 # checked for a crash (ground contact, divergence) and the legs for headwind.
 #
-# Example (after `make TARGET=MOCKUP PROFILE=DarkO_ThrowToHover YES=y`):
+# Example (after `make TARGET=MOCKUP PROFILE=DarkO_TTH_Opti YES=y`):
 #   python support/simulation/windSpinTailsitterSim.py \
 #       --sil obj/main/indiflight_MOCKUP.so \
-#       --sil-profile-txt configs/profiles/DarkO_ThrowToHover.txt \
+#       --sil-profile-txt configs/profiles/DarkO_TTH_Opti.txt \
 #       --throw --no-vis --no-real-time --wind 0 3 0 --analyse
 #
 # Copyright 2024, 2026 Till Blaha (Delft University of Technology)
