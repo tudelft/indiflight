@@ -170,6 +170,32 @@ docker run -v rootfs:/rootfs --mount type=bind,src=./,dst=/package --env-file=./
 - On the Pi: `sudo apt install python3-numpy`, then `cd ~/aero_id/build-aarch64-linux-gnu && python3 selftest.py`.
 - Native: `mkdir build && cd build && cmake .. && make && make test`.
 
+### Replaying a SIL flight on the companion, in real time
+
+This tests the deployed pipeline on the Pi without the FC. A SIL flight is fed through a pseudo-serial port into
+`live.sh`, unchanged. `pv` paces the stream at the log's rate. This covers the tty code, the Pi's CPU, and the live
+part of `direction` mode (the lock and the catch-up while data keeps arriving). The packet file comes from
+`sim_aero_id.py`; its fit on the PC, in the same run directory, is the reference.
+
+```sh
+# PC, repo root
+python support/companion/aero_id/sim_aero_id.py --winds "0,3,0"   # -> obj/sim_aero_id/w0_3_0/stream.pkt
+scp obj/sim_aero_id/w0_3_0/stream.pkt pi@<pi>:
+
+# Pi (once: sudo apt install socat pv)
+socat pty,raw,echo=0,link=/tmp/ttyFC pty,raw,echo=0,link=/tmp/ttyPI &
+cd ~/aero_id/build-aarch64-linux-gnu && ./live.sh -d /tmp/ttyPI -b 115200 -o ~/aero_id_logs &
+sleep 1                                        # bbstream flushes the input when it opens the port: reader first
+RATE=$(( $(stat -c%s ~/stream.pkt) / 100 ))    # bytes/s; 100 = flight length in s (the SIL flights are 70-110 s)
+pv -L $RATE ~/stream.pkt > /tmp/ttyFC
+```
+
+- A pty has no baud rate, so `-b 115200` avoids the custom-baud ioctl.
+- `live.sh` writes the received log, the header values and the fits to `~/aero_id_logs/<time>.*`.
+- Compare `<time>.fits.jsonl` with `fits.jsonl` of the PC run.
+- To also test the Pi's UART, feed `/dev/serial0` from a USB-serial adapter (2 Mbaud, e.g. FT232R) on the PC: `stty -F /dev/ttyUSB0 2000000 raw -echo; pv -L $RATE stream.pkt > /dev/ttyUSB0`, with `live.sh -d /dev/serial0 -b 2000000` on the Pi.
+- Not covered: the FC's header repeats (`sim_aero_id.py` sends only the data channel, so a late start of the Pi cannot be tested), its packet boundaries (one packet per `blackboxUpdate()`, here every 240 bytes), and packets dropped by the FC.
+
 ## Resources
 
 Measured on a PC, with the SIL flights above (70 to 110 s at 250 Hz), through `bbstream_cli -f` and a pipe:
@@ -215,5 +241,4 @@ the simulated craft.
 ## Not done yet
 
 - Sending the fit back to the flight controller. See "Return path" in `../README.md`.
-- Running on the Pi itself.
 - A real flight. The simulated craft has exactly the structure of this model; a real craft does not.

@@ -167,6 +167,8 @@ only the stored values (and the log header) changed, not `posRuntime`/`indiRun`.
 ablation of the wind modes (9 flights, all modes, against the truth) with its commands and results is
 `support/LogAnalysis/aeroIdAblation.md`; rerun it when the fit or the wind handling changes.
 Deploy with the cross-compiler container like bbstream (`--wd=support/companion/aero_id`).
+To run a SIL flight through the deployed pipeline on the Pi in real time (socat pty + `pv` into `live.sh`), see
+"Replaying a SIL flight on the companion" in the aero_id README.
 
 ## Adding or modifying a blackbox log signal
 
