@@ -53,6 +53,7 @@
 #include "clapack.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 #include "learner.h"
 #include "flight/learning_prober.h"
@@ -560,44 +561,27 @@ static void updateLearningFilters(void) {
 }
 
 static float rotNull[LEARNING_MAX_ACT*(LEARNING_MAX_ACT - 3)];
+static float rotRange[LEARNING_MAX_ACT*3]; // orthonormal basis of the row space of Br, numAct x 3
 static int sizeRotNull = 0;
 
-static bool calculateHoverAttitude(void) {
-    // for QR: call sgegr2 and sorgr2 instead of sgeqrf and sorgrf.
+// Orthonormal basis of the nullspace of the learned rotational effectiveness
+// Br (3 x numAct, the learner motors, packed): rotNull, column major,
+// numAct x sizeRotNull, sizeRotNull = numAct - 3. The complement (the row
+// space of Br, numAct x 3) goes to rotRange. Returns false (and
+// sizeRotNull = 0) if Br is not full rank, i.e. not rotationally controllable.
+//   Qh, R = QR(Br.T) with column pivoting  -->  Nr = last numAct - 3 columns of Qh
+// Potentially more efficient hover solutions could be found with the last
+// numAct - rk(Br) columns, but rank deficiency is rejected for now.
+static NOINLINE bool calculateRotNullspace(void) {
+    // for QR: call sgeqp3 and sorg2r instead of the blocked versions.
     // this avoids code bloat and likely the blocking will not help
     // us anyway for our sizes of matrices
-    // for the unblocked cholesky and cholesky-solve needed for W != I
-    // use the dependency-less chol routines from maths.h
+    sizeRotNull = 0;
 
-    // 1. Get Nullspace of Br = indiRun.G1[3:][:]
-    //      - Qh, R = QR(Br.T)
-    //      - Qh.T, L = LQ(Br) // (sgelq2)
-    //      --> Nr = last n - 3 columns of Qh
-    //    Potentially more efficient hover solutions can be found if we use
-    //    the last n - rk(Br) columns (to take into account the extra freedom)
-    //    from not being able to satisfy Br u = 0)? This would require using 
-    //    a rank-revealing factorization, such as sgeqp3
-    // 2. form  H = Nr.T W Nr. if W == I, then H == I
-    // 3. form  A = Nr.T Bf.T Bf Nr.  Maybe this is faster without sorgr2?
-    // 4. find the only eigenvector of  Av = sigma Hv
-    //      - probably best with power iteration
-    //      - v <-- H-1 A v / sqrt(vT AT HT-1 H-1 A v)
-    //      - H-1 A v best done with cholesky solve
-    //      -- 1 / sqrt could be fast-inverse-square-root
-    // 5. scale v to satisfy  vT A v == GRAVITYf*GRAVITYf
-    // 6. find uHover = Nr v and if we need v or -v by ensuring  sum(Nr v) > 0
-    // 7. find hover thrust direction as  Bf uHover
-    // 8. verify that  Br uHover == 0
-
-    // column major
     const uint8_t numAct = learnRun.numMotors; // actG1*IMU hold the selected motors, packed
-    float BfT[LEARNING_MAX_ACT * 3];
-    float BrT[LEARNING_MAX_ACT * LEARNING_MAX_ACT] = {0}; // waste of stack, reduce because M < N?
+    float BrT[LEARNING_MAX_ACT * LEARNING_MAX_ACT] = {0}; // holds the full Q later, column major
     for (int motor = 0; motor < numAct; motor++) {
-        // note! BfT and BrT are the transpose of Bf/Br
-        BfT[motor + 0*numAct] = actG1linIMU[motor].V.X;
-        BfT[motor + 1*numAct] = actG1linIMU[motor].V.Y;
-        BfT[motor + 2*numAct] = actG1linIMU[motor].V.Z;
+        // note! BrT is the transpose of Br
         BrT[motor + 0*numAct] = actG1rotIMU[motor].V.X;
         BrT[motor + 1*numAct] = actG1rotIMU[motor].V.Y;
         BrT[motor + 2*numAct] = actG1rotIMU[motor].V.Z;
@@ -605,14 +589,14 @@ static bool calculateHoverAttitude(void) {
 
     integer M = numAct;
     integer N = XYZ_AXIS_COUNT;
-    if (M < N) return false; // not implemented, would have to adjust sorg2r inputs?
+    if (M <= N) return false; // no nullspace, or not implemented (would have to adjust sorg2r inputs)
 
     // A is BrT
     integer LDA = numAct;
     integer JPVT[LEARNING_MAX_ACT] = {0}; // all free columns on entry
     real TAU[XYZ_AXIS_COUNT];
-    real WORK[3*XYZ_AXIS_COUNT + 1]; 
-    integer LWORK = 3*XYZ_AXIS_COUNT + 1;  // see sgepq3 manual
+    real WORK[3*LEARNING_MAX_ACT + 1]; // sgeqp3: 3*N+1, sorg2r: M (N = 3 < M)
+    integer LWORK = 3*XYZ_AXIS_COUNT + 1;  // see sgeqp3 manual
     integer INFO;
     sgeqp3_(&M, &N, BrT, &LDA, JPVT, TAU, WORK, &LWORK, &INFO);
     if (INFO < 0) return false; // panic
@@ -633,20 +617,58 @@ static bool calculateHoverAttitude(void) {
         avgControllability = ( avgControllability * dim + nextDim ) / (dim + 1);
     }
 
-    // todo interpret INFO
-    sizeRotNull = numAct - XYZ_AXIS_COUNT; // Br is now assumed full rank
-    integer K = XYZ_AXIS_COUNT; // Br is now assumed full rank
-    sorg2r_(&M, &M, &K, BrT, &LDA, TAU, WORK, &INFO); // K == N true? or M - sizeRotNull?
+    // Br is now assumed full rank: generate the full Q (M x M) from the
+    // K = 3 reflectors, its last M - 3 columns span the nullspace
+    integer K = XYZ_AXIS_COUNT;
+    sorg2r_(&M, &M, &K, BrT, &LDA, TAU, WORK, &INFO);
+    if (INFO < 0) return false;
 
-    float *Nr = &BrT[K*numAct];
+    const float *Nr = &BrT[K*numAct];
+    const int size = numAct - XYZ_AXIS_COUNT;
+    for (int i = 0; i < size*numAct; i++) {
+        if (Nr[i] != Nr[i])
+            return false; // NaN
+        rotNull[i] = Nr[i];
+    }
+    for (int i = 0; i < K*numAct; i++) {
+        if (BrT[i] != BrT[i])
+            return false; // NaN
+        rotRange[i] = BrT[i];
+    }
+    sizeRotNull = size;
 
-    // save nullspace
-    for (int col = 0; col < sizeRotNull; col++)
-        for (int row = 0; row < numAct; row++ ) {
-            if (Nr[col*numAct + row] != Nr[col*numAct + row])
-                return false;
-            rotNull[col*numAct + row] = Nr[col*numAct + row];
-        }
+    return true;
+}
+
+// NOINLINE: not FAST_CODE, keep it out of updateLearner (ITCM is full)
+static NOINLINE bool calculateHoverAttitude(void) {
+    // for the unblocked cholesky and cholesky-solve needed for W != I
+    // use the dependency-less chol routines from maths.h
+
+    // 1. Get Nullspace of Br = indiRun.G1[3:][:], see calculateRotNullspace
+    // 2. form  H = Nr.T W Nr. if W == I, then H == I
+    // 3. form  A = Nr.T Bf.T Bf Nr.  Maybe this is faster without sorgr2?
+    // 4. find the only eigenvector of  Av = sigma Hv
+    //      - probably best with power iteration
+    //      - v <-- H-1 A v / sqrt(vT AT HT-1 H-1 A v)
+    //      - H-1 A v best done with cholesky solve
+    //      -- 1 / sqrt could be fast-inverse-square-root
+    // 5. scale v to satisfy  vT A v == GRAVITYf*GRAVITYf
+    // 6. find uHover = Nr v and if we need v or -v by ensuring  sum(Nr v) > 0
+    // 7. find hover thrust direction as  Bf uHover
+    // 8. verify that  Br uHover == 0
+
+    // 1. orthonormal basis of the rotational nullspace (rotNull)
+    if (!calculateRotNullspace()) return false;
+
+    const uint8_t numAct = learnRun.numMotors; // actG1*IMU hold the selected motors, packed
+    float BfT[LEARNING_MAX_ACT * 3]; // column major, transpose of Bf
+    for (int motor = 0; motor < numAct; motor++) {
+        BfT[motor + 0*numAct] = actG1linIMU[motor].V.X;
+        BfT[motor + 1*numAct] = actG1linIMU[motor].V.Y;
+        BfT[motor + 2*numAct] = actG1linIMU[motor].V.Z;
+    }
+    const float *Nr = rotNull;
 
     // 2. Generate H. allow only W = I for now.
     //float H[LEARNING_MAX_ACT*LEARNING_MAX_ACT]; // todo could be smaller since we disallow M < N?
@@ -1537,7 +1559,7 @@ void testLearner(void) {
 //   IDLE --(LEARNER_MODE and a probing trigger, see enableConditions)--> WAITING_FOR_LAUNCH
 //   WAITING_FOR_LAUNCH --(catapult done / armed after throw / in flight)--> DELAY
 //   DELAY/ACTIVE --(prober finished or timed out)--> DONE
-//     (with learner_null_enable and 6 motors, ACTIVE first runs the
+//     (with learner_null_enable and 5+ motors, ACTIVE then runs the
 //     nullspace excitation, see runNullExcitation)
 //   any --(LEARNER_MODE off)--> IDLE
 //
@@ -1551,17 +1573,49 @@ void testLearner(void) {
 
 #include "flight/learning_prober.h"
 
-// --- nullspace excitation (multirotors with 6 motors only)
+// --- nullspace excitation (multirotors with 5 to LEARNING_MAX_ACT motors)
 //
-// After the prober, pairs of opposite motors are pulsed together (1+4, 2+5,
-// 3+6). On a hexarotor with alternating spin directions such a pair produces
-// (ideally) no torque, only force, so the force effectiveness is excited
-// without rotating the craft. Each pair gets a step (learner_null_step_ms,
-// _step_amplitude), then a linear ramp down (_ramp_ms, _ramp_amplitude), then
-// a pause (_gap_ms). The sequence ends after the pause of the last pair.
+// After the prober, the motors are pulsed along vectors in the nullspace of
+// the learned rotational effectiveness Br (3 x n), so the force effectiveness
+// is excited without rotating the craft: no rotation rates, so no centripetal
+// terms from an imperfectly corrected IMU offset and no gyroscopic (tennis
+// racket) effects in the estimation. Each vector gets a step
+// (learner_null_step_ms, _step_amplitude), then a linear ramp down (_ramp_ms,
+// _ramp_amplitude), then a pause (_gap_ms). The sequence ends after the pause
+// of the last vector.
 //
-// The pulse of a pair ends early when the gyro leaves a band around the rate
-// at its start (like the prober, a growing share of prober_gyro_max).
+// The vectors must be non-negative (the excitation is added on top of the
+// controller, and motors cannot push), so they cannot simply be an orthonormal
+// basis of the nullspace Nr (dimension d = n - 3). The non-negative part
+// C = Nr n R^n+ is a convex cone. If the craft can hover with all motors > 0,
+// C is d-dimensional and has at least d edges (vectors with n - 4 zero
+// motors). Two implementations of nullspaceExcitationVectors:
+//  - default: enumerate the C(n, 4) candidate edges. With the n - 4 zero
+//    motors fixed, the other 4 follow from 4 3x3 determinants of Q1 (Q1:
+//    orthonormal basis of the row space of Br, same nullspace as Br), keep
+//    the non-negative ones (nullEdges).
+//  - LEARNER_NULL_EXC_LP: the edges are the vertices of the polytope
+//      P = { x : Q1^T x = 0, 1^T x = 1, x >= 0 },
+//    the basic feasible solutions of a standard-form LP with 4 equality
+//    rows. LPs  max +-q^T x  over P (small dense simplex, nullLp*, 4 x (n + 4)
+//    tableau, warm-started) find the edges furthest along directions q in Nr
+//    orthogonal to the vectors picked so far, so not all edges are listed.
+// Both pick d edges greedily: the first furthest from the uniform thrust
+// direction, then each furthest from the span of the previous ones. Then
+// each vector is swapped for the edge furthest from the span of the others,
+// if that is further. This approximates the best conditioned (largest Gram
+// determinant) selection. Cost for 6 motors: about 1 us; the enumeration
+// is faster than the LP up to 8 motors.
+//
+// The vectors are computed when the excitation starts (calculateRotNullspace,
+// needs learner_act_mask to select the same motors as prober_act_mask). With
+// 6 motors and no usable estimate (fx not learned while probing, Br rank
+// deficient, no non-negative vector), the hardcoded pairs 1+4, 2+5, 3+6
+// (testRotNull) are used, with other motor counts the excitation is skipped.
+// Quadrotors (d = 1, the hover direction only) are not excited.
+//
+// The pulse of a vector ends early when the gyro leaves a band around the
+// rate at its start (like the prober, a growing share of prober_gyro_max).
 //
 // The controller during the sequence is learner_null_control. RATE (default):
 // INDI runs on top of the excitation as rate control to zero rates without
@@ -1569,37 +1623,691 @@ void testLearner(void) {
 // getMotorCommands). Its actuator limits leave room for the excitation, so the
 // excitation is never cut.
 
-#define NULL_EXC_NUM_MOTORS 6
-#define NUM_TEST_NULL_VECS 3
+#define NULL_EXC_MIN_MOTORS 5
+#define NULL_EXC_MAX_MOTORS LEARNING_MAX_ACT
+#define NULL_EXC_MAX_VECS (NULL_EXC_MAX_MOTORS - 3)
+#define NULL_EXC_MIN_DIST 0.1f          // a new unit vector must be this far from the span of the previous ones
+#define NULL_EXC_REFINE_SWEEPS 3
 
-// elements must be >= 0, see runNullExcitation
-static const float testRotNull[NUM_TEST_NULL_VECS][NULL_EXC_NUM_MOTORS] = {
+#if NULL_EXC_MAX_MOTORS >= 6
+#define NULL_EXC_HAVE_FALLBACK
+#define NUM_TEST_NULL_VECS 3
+// fallback for 6 motors, elements must be >= 0, see runNullExcitation
+static const float testRotNull[NUM_TEST_NULL_VECS][6] = {
     { 1.0f,  0.0f,  0.0f,  1.0f,  0.0f,  0.0f }, // motor 1 + motor 4
     { 0.0f,  1.0f,  0.0f,  0.0f,  1.0f,  0.0f }, // motor 2 + motor 5
     { 0.0f,  0.0f,  1.0f,  0.0f,  0.0f,  1.0f }, // motor 3 + motor 6
 };
+#endif
+
+// vectors of the current sequence, in the order of nullExc.act, max element 1.
+// Not static: read by the simulation (support/simulation).
+float learnerNullExcVecs[NULL_EXC_MAX_VECS][NULL_EXC_MAX_MOTORS];
+int learnerNullExcNumVecs = 0;
+bool learnerNullExcVecsLearned = false; // false: fallback testRotNull
+// why the fallback was used (or 0: learned). Not static: read by the simulation.
+typedef enum {
+    NULL_EXC_VECS_LEARNED = 0,
+    NULL_EXC_VECS_NO_NULLSPACE,     // the learned Br is not full rank (fx not learned?)
+    NULL_EXC_VECS_OTHER_MOTORS,     // learner_act_mask selects other motors than prober_act_mask
+    NULL_EXC_VECS_NOT_HOVERABLE,    // no non-negative vector in the learned nullspace
+} nullExcVecsStatus_t;
+int learnerNullExcVecsStatus = NULL_EXC_VECS_NO_NULLSPACE;
 
 static struct {
-    int vec;                // current pair, NUM_TEST_NULL_VECS when finished
+    int n;                  // number of excited motors
+    int vec;                // current vector, learnerNullExcNumVecs when finished
     timeUs_t vecStartUs;
     bool pulseAborted;      // gyro limit hit during the current pulse
     float minGyro[XYZ_AXIS_COUNT];
     float maxGyro[XYZ_AXIS_COUNT];
-    int act[NULL_EXC_NUM_MOTORS]; // actuator index of the m-th excited motor
+    int act[NULL_EXC_MAX_MOTORS]; // actuator index of the m-th excited motor
 } nullExc;
 
-// the 6 motors that reach the actuators (prober_act_mask), in actuator order
+// the uniform thrust direction projected into the nullspace N (n x d), unit
+// length: the centre of the cone for a symmetric craft. False if ~0.
+static bool nullUniformDirection(int n, const float *N, float *w) {
+    const int d = n - 3;
+    for (int j = 0; j < n; j++) {
+        float s = 0.f;
+        for (int c = 0; c < d; c++) {
+            float colSum = 0.f;
+            for (int i = 0; i < n; i++)
+                colSum += N[i + c*n];
+            s += N[j + c*n] * colSum;
+        }
+        w[j] = s;
+    }
+    float norm2 = 0.f;
+    for (int j = 0; j < n; j++)
+        norm2 += w[j] * w[j];
+    if (norm2 < 1e-6f)
+        return false;
+    const float inv = 1.f / sqrtf(norm2);
+    for (int j = 0; j < n; j++)
+        w[j] *= inv;
+    return true;
+}
+
+// scale the (non-negative, unit) vectors to max element 1
+static void nullScaleVectors(int n, float V[][NULL_EXC_MAX_MOTORS], int numVecs) {
+    for (int v = 0; v < numVecs; v++) {
+        float maxEl = 0.f;
+        for (int j = 0; j < n; j++)
+            maxEl = MAX(maxEl, V[v][j]);
+        for (int j = 0; j < n; j++)
+            V[v][j] /= maxEl; // maxEl >= 1/sqrt(n)
+    }
+}
+
+#ifdef LEARNER_NULL_EXC_LP
+
+// remove the components along the k orthonormal vectors W from v (length n),
+// returns the norm of the rest
+static float nullOrthogonalize(float *v, float W[][NULL_EXC_MAX_MOTORS], int k, int n) {
+    for (int i = 0; i < k; i++) {
+        float dot = 0.f;
+        for (int j = 0; j < n; j++)
+            dot += W[i][j] * v[j];
+        for (int j = 0; j < n; j++)
+            v[j] -= dot * W[i][j];
+    }
+    float norm2 = 0.f;
+    for (int j = 0; j < n; j++)
+        norm2 += v[j] * v[j];
+    return sqrtf(norm2);
+}
+
+// --- dense simplex for  min c^T x  s.t.  A x = b, x >= 0  with 4 rows
+//
+// Tableau T = B^-1 [A | I | b]: columns 0..n-1 the motors, n..n+3 the
+// artificial variables of phase 1, last column the basic solution.
+// Bland's rule (smallest index enters, ties leave by smallest basis index)
+// so the degenerate vertices (more than n - 4 zeros, e.g. motor pairs of a
+// symmetric hexarotor) cannot cycle.
+#define NULL_LP_ROWS 4
+#define NULL_LP_MAX_COLS (NULL_EXC_MAX_MOTORS + NULL_LP_ROWS)
+#define NULL_LP_TOL 1e-6f
+#define NULL_LP_MAX_ITER 50
+
+typedef struct {
+    int n;
+    int basis[NULL_LP_ROWS];
+    float T[NULL_LP_ROWS][NULL_LP_MAX_COLS + 1];
+} nullLp_t;
+
+static void nullLpPivot(nullLp_t *lp, int row, int col) {
+    const int last = lp->n + NULL_LP_ROWS; // rhs column
+    const float inv = 1.f / lp->T[row][col];
+    for (int j = 0; j <= last; j++)
+        lp->T[row][j] *= inv;
+    for (int r = 0; r < NULL_LP_ROWS; r++) {
+        if (r == row) continue;
+        const float f = lp->T[r][col];
+        if (f == 0.f) continue;
+        for (int j = 0; j <= last; j++)
+            lp->T[r][j] -= f * lp->T[row][j];
+    }
+    lp->basis[row] = col;
+}
+
+// minimise c^T x over the first numCols columns (c has numCols entries),
+// starting from the current (feasible) basis. Returns false if not converged.
+static bool nullLpSolve(nullLp_t *lp, const float *c, int numCols) {
+    const int rhs = lp->n + NULL_LP_ROWS;
+    for (int iter = 0; iter < NULL_LP_MAX_ITER; iter++) {
+        int enter = -1;
+        for (int j = 0; (j < numCols) && (enter < 0); j++) {
+            float rc = c[j];
+            for (int r = 0; r < NULL_LP_ROWS; r++) {
+                const int bj = lp->basis[r];
+                rc -= ((bj < numCols) ? c[bj] : 0.f) * lp->T[r][j];
+            }
+            if (rc < -NULL_LP_TOL)
+                enter = j;
+        }
+        if (enter < 0)
+            return true; // optimal
+
+        int leave = -1;
+        float bestRatio = 0.f;
+        for (int r = 0; r < NULL_LP_ROWS; r++) {
+            if (lp->T[r][enter] > NULL_LP_TOL) {
+                const float ratio = lp->T[r][rhs] / lp->T[r][enter];
+                if ((leave < 0) || (ratio < bestRatio - NULL_LP_TOL)
+                        || ((ratio < bestRatio + NULL_LP_TOL) && (lp->basis[r] < lp->basis[leave]))) {
+                    leave = r;
+                    bestRatio = ratio;
+                }
+            }
+        }
+        if (leave < 0)
+            return false; // unbounded, impossible with 1^T x = 1
+        nullLpPivot(lp, leave, enter);
+    }
+    return false;
+}
+
+// set up P = { x : Q1^T x = 0, 1^T x = 1, x >= 0 } and find a vertex
+// (phase 1). Q is n x n column major, the first 3 columns span the row space
+// of Br. Returns false if P is empty (the craft cannot hover).
+static bool nullLpInit(nullLp_t *lp, int n, const float *Q) {
+    lp->n = n;
+    const int rhs = n + NULL_LP_ROWS;
+    for (int r = 0; r < NULL_LP_ROWS; r++) {
+        for (int j = 0; j <= rhs; j++)
+            lp->T[r][j] = 0.f;
+        for (int j = 0; j < n; j++)
+            lp->T[r][j] = (r < 3) ? Q[j + r*n] : 1.f;
+        lp->T[r][n + r] = 1.f; // artificial
+        lp->T[r][rhs] = (r < 3) ? 0.f : 1.f;
+        lp->basis[r] = n + r;
+    }
+
+    float c1[NULL_LP_MAX_COLS] = {0};
+    for (int r = 0; r < NULL_LP_ROWS; r++)
+        c1[n + r] = 1.f; // minimise the sum of the artificials
+    if (!nullLpSolve(lp, c1, n + NULL_LP_ROWS))
+        return false;
+    float infeasibility = 0.f;
+    for (int r = 0; r < NULL_LP_ROWS; r++)
+        if (lp->basis[r] >= n)
+            infeasibility += lp->T[r][rhs];
+    if (infeasibility > 1e-4f)
+        return false;
+
+    // drive the remaining (zero) artificials out of the basis. If a row has
+    // no motor column, it is redundant and its artificial stays at 0.
+    for (int r = 0; r < NULL_LP_ROWS; r++) {
+        if (lp->basis[r] < n) continue;
+        int col = -1;
+        float best = 1e-4f;
+        for (int j = 0; j < n; j++) {
+            if (fabsf(lp->T[r][j]) > best) {
+                best = fabsf(lp->T[r][j]);
+                col = j;
+            }
+        }
+        if (col >= 0)
+            nullLpPivot(lp, r, col);
+    }
+    return true;
+}
+
+static void nullLpVertex(const nullLp_t *lp, float *x) {
+    for (int j = 0; j < lp->n; j++)
+        x[j] = 0.f;
+    for (int r = 0; r < NULL_LP_ROWS; r++)
+        if (lp->basis[r] < lp->n)
+            x[lp->basis[r]] = MAX(lp->T[r][lp->n + NULL_LP_ROWS], 0.f);
+}
+
+// LP version (LEARNER_NULL_EXC_LP). Non-negative excitation vectors from Q
+// (n x n, column major, orthonormal:
+// the first 3 columns span the row space of Br, the last n - 3 the
+// nullspace). Writes up to n - 3 vectors to V, scaled to max element 1, and
+// returns how many (0 if the nullspace has no non-negative vector, i.e. the
+// craft cannot hover). See the explanation above.
+static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][NULL_EXC_MAX_MOTORS]) {
+    const int d = n - 3;
+    const float *N = &Q[3*n];
+
+    nullLp_t lp;
+    if ((d < 1) || (d > NULL_EXC_MAX_VECS) || !nullLpInit(&lp, n, Q))
+        return 0;
+
+    // W: orthonormal basis of what the next vector must be far from. First
+    // the uniform thrust direction projected into Nr (the centre of the
+    // cone for a symmetric craft), then the span of the vectors picked so far.
+    float W[NULL_EXC_MAX_VECS][NULL_EXC_MAX_MOTORS];
+    int k = nullUniformDirection(n, N, W[0]) ? 1 : 0;
+    float norm;
+
+    int numVecs = 0;
+    while (numVecs < d) {
+        // orthonormal directions in Nr, orthogonal to W
+        float dirs[NULL_EXC_MAX_VECS][NULL_EXC_MAX_MOTORS];
+        int numDirs = 0;
+        for (int c = 0; c < d; c++) {
+            float *q = dirs[numDirs];
+            for (int j = 0; j < n; j++)
+                q[j] = N[j + c*n];
+            norm = nullOrthogonalize(q, W, k, n);
+            if (norm < 1e-3f) continue;
+            for (int j = 0; j < n; j++)
+                q[j] /= norm;
+            norm = nullOrthogonalize(q, dirs, numDirs, n);
+            if (norm < 1e-3f) continue;
+            for (int j = 0; j < n; j++)
+                q[j] /= norm;
+            numDirs++;
+        }
+        if ((numDirs == 0) && (k > 0) && (numVecs == 0)) {
+            // d == 1: the nullspace is the uniform direction itself
+            for (int j = 0; j < n; j++)
+                dirs[0][j] = W[0][j];
+            numDirs = 1;
+            k = 0;
+        }
+
+        float bestDist = NULL_EXC_MIN_DIST;
+        float best[NULL_EXC_MAX_MOTORS];
+        bool found = false;
+        for (int i = 0; i < 2*numDirs; i++) {
+            float c[NULL_EXC_MAX_MOTORS];
+            const float sign = (i & 1) ? 1.f : -1.f; // minimise -q^T x, then +q^T x
+            for (int j = 0; j < n; j++)
+                c[j] = sign * dirs[i >> 1][j];
+            if (!nullLpSolve(&lp, c, n))
+                continue;
+            float x[NULL_EXC_MAX_MOTORS];
+            nullLpVertex(&lp, x);
+            float x2 = 0.f;
+            for (int j = 0; j < n; j++)
+                x2 += x[j] * x[j];
+            if (x2 < 1e-10f) continue;
+            for (int j = 0; j < n; j++)
+                x[j] /= sqrtf(x2);
+            float rest[NULL_EXC_MAX_MOTORS];
+            memcpy(rest, x, sizeof(rest));
+            const float dist = nullOrthogonalize(rest, W, k, n);
+            if (dist > bestDist) {
+                bestDist = dist;
+                memcpy(best, x, sizeof(best));
+                found = true;
+            }
+        }
+        if (!found)
+            break; // C has fewer dimensions than Nr
+
+        memcpy(V[numVecs], best, sizeof(best));
+        if (numVecs == 0)
+            k = 0; // from now on: away from the picked vectors only
+        norm = nullOrthogonalize(best, W, k, n);
+        for (int j = 0; j < n; j++)
+            W[k][j] = best[j] / norm;
+        k++;
+        numVecs++;
+    }
+
+    // refine: with the other d - 1 vectors fixed, the volume is the distance
+    // of vector i from their span. Its complement in Nr is one direction q,
+    // and the LPs  max +-q^T x  give the vertices furthest from the span
+    // (measured with 1^T x = 1 instead of |x| = 1, so the result is checked).
+    for (int sweep = 0; (sweep < NULL_EXC_REFINE_SWEEPS) && (numVecs == d) && (d > 1); sweep++) {
+        bool improved = false;
+        for (int i = 0; i < d; i++) {
+            k = 0;
+            for (int v = 0; v < d; v++) {
+                if (v == i) continue;
+                memcpy(W[k], V[v], sizeof(W[k]));
+                norm = nullOrthogonalize(W[k], W, k, n);
+                for (int j = 0; j < n; j++)
+                    W[k][j] /= norm; // > NULL_EXC_MIN_DIST, see above
+                k++;
+            }
+            float q[NULL_EXC_MAX_MOTORS];
+            norm = 0.f;
+            for (int c = 0; (c < d) && (norm < 0.1f); c++) {
+                for (int j = 0; j < n; j++)
+                    q[j] = N[j + c*n];
+                norm = nullOrthogonalize(q, W, k, n);
+            }
+            if (norm < 0.1f) continue;
+
+            float rest[NULL_EXC_MAX_MOTORS];
+            memcpy(rest, V[i], sizeof(rest));
+            float bestDist = nullOrthogonalize(rest, W, k, n) + 1e-4f;
+            for (int sign = -1; sign <= 1; sign += 2) {
+                float c[NULL_EXC_MAX_MOTORS];
+                for (int j = 0; j < n; j++)
+                    c[j] = sign * q[j];
+                if (!nullLpSolve(&lp, c, n))
+                    continue;
+                float x[NULL_EXC_MAX_MOTORS];
+                nullLpVertex(&lp, x);
+                float x2 = 0.f;
+                for (int j = 0; j < n; j++)
+                    x2 += x[j] * x[j];
+                if (x2 < 1e-10f) continue;
+                for (int j = 0; j < n; j++)
+                    x[j] /= sqrtf(x2);
+                memcpy(rest, x, sizeof(rest));
+                const float dist = nullOrthogonalize(rest, W, k, n);
+                if (dist > bestDist) {
+                    bestDist = dist;
+                    memcpy(V[i], x, sizeof(x));
+                    improved = true;
+                }
+            }
+        }
+        if (!improved)
+            break;
+    }
+
+    nullScaleVectors(n, V, numVecs);
+    return numVecs;
+}
+
+#else // enumeration of the candidate edges
+
+// Candidate edges: an edge has (at least) n - 4 zero motors. With the zero
+// motors fixed, the other 4 (F) must satisfy Q1_F^T x_F = 0 (Q1_F: rows F of
+// Q1, 4 x 3; same nullspace as the columns F of Br, since Br^T = Q1 R), so
+// x_F is the generalized cross product of the 3 rows of Q1_F^T:
+// x_F[k] = (-1)^k det(Q1_F^T without column k), always 3 x 4, for any n.
+// An edge if all >= 0 (or all <= 0). The C(n, 3) 3x3 minors of Q1 are
+// shared by the C(n, 4) candidates and computed once.
+#ifndef NULL_EXC_MAX_POOL
+#define NULL_EXC_MAX_POOL 20            // max edges: 6 for 6 motors, 10 for 7, 20 for 8 (upper bound theorem)
+#endif
+#define NULL_EXC_MAX_MINORS (NULL_EXC_MAX_MOTORS * (NULL_EXC_MAX_MOTORS - 1) * (NULL_EXC_MAX_MOTORS - 2) / 6)
+#define NULL_EXC_EDGE_TOL 1e-4f         // tolerance for the sign of the unit edge vectors
+#define NULL_EXC_MAX_SWAPS 10           // refinement: max swaps
+
+typedef struct {
+    uint8_t F[4];   // the (up to) 4 nonzero motors, ascending
+    float x[4];     // their values, unit length
+} nullEdge_t;
+
+// index of the 3-subset a < b < c (colex rank)
+static int nullMinorIndex(int a, int b, int c) {
+    return a + b*(b-1)/2 + c*(c-1)*(c-2)/6;
+}
+
+static float nullEdgeDot(const nullEdge_t *e, const nullEdge_t *f) {
+    float dot = 0.f;
+    for (int i = 0, j = 0; (i < 4) && (j < 4); ) {
+        if (e->F[i] == f->F[j]) {
+            dot += e->x[i] * f->x[j];
+            i++; j++;
+        } else if (e->F[i] < f->F[j]) {
+            i++;
+        } else {
+            j++;
+        }
+    }
+    return dot;
+}
+
+// all edges of the cone, unit length, deduplicated. Returns how many.
+static int nullEdges(int n, const float *Q, nullEdge_t *pool) {
+    const float *q0 = &Q[0], *q1 = &Q[n], *q2 = &Q[2*n];
+    float minor[NULL_EXC_MAX_MINORS];
+    for (int c = 2; c < n; c++)
+        for (int b = 1; b < c; b++)
+            for (int a = 0; a < b; a++)
+                minor[nullMinorIndex(a, b, c)] =
+                      q0[a] * (q1[b]*q2[c] - q1[c]*q2[b])
+                    - q0[b] * (q1[a]*q2[c] - q1[c]*q2[a])
+                    + q0[c] * (q1[a]*q2[b] - q1[b]*q2[a]);
+
+    int numEdges = 0;
+    for (int f3 = 3; f3 < n; f3++)
+    for (int f2 = 2; f2 < f3; f2++)
+    for (int f1 = 1; f1 < f2; f1++)
+    for (int f0 = 0; f0 < f1; f0++) {
+        float x[4] = {
+             minor[nullMinorIndex(f1, f2, f3)],
+            -minor[nullMinorIndex(f0, f2, f3)],
+             minor[nullMinorIndex(f0, f1, f3)],
+            -minor[nullMinorIndex(f0, f1, f2)],
+        };
+        // sign check first, on the raw values
+        float maxAbs = 0.f, sum = 0.f;
+        for (int i = 0; i < 4; i++) {
+            maxAbs = MAX(maxAbs, fabsf(x[i]));
+            sum += x[i];
+        }
+        if (maxAbs < 1e-6f)
+            continue; // Q1_F rank deficient: no unique line, the edge is found by other F
+        const float sign = (sum > 0.f) ? 1.f : -1.f;
+        bool nonNegative = true;
+        for (int i = 0; i < 4; i++)
+            if (sign * x[i] < -NULL_EXC_EDGE_TOL * maxAbs)
+                nonNegative = false;
+        if (!nonNegative)
+            continue;
+
+        nullEdge_t e = { .F = { f0, f1, f2, f3 } };
+        float norm2 = 0.f;
+        for (int i = 0; i < 4; i++) {
+            e.x[i] = MAX(sign * x[i], 0.f);
+            norm2 += e.x[i] * e.x[i];
+        }
+        const float inv = 1.f / sqrtf(norm2);
+        for (int i = 0; i < 4; i++)
+            e.x[i] *= inv;
+
+        // duplicates: only edges with more than n - 4 zeros (a zero among
+        // the 4) are found for several F, the others exactly once
+        bool degenerate = false;
+        for (int i = 0; i < 4; i++)
+            degenerate |= (e.x[i] < NULL_EXC_EDGE_TOL);
+        bool duplicate = false;
+        for (int p = 0; degenerate && (p < numEdges) && !duplicate; p++)
+            duplicate = (nullEdgeDot(&e, &pool[p]) > 1.f - NULL_EXC_EDGE_TOL);
+        if (duplicate || (numEdges >= NULL_EXC_MAX_POOL))
+            continue;
+        pool[numEdges++] = e;
+    }
+    return numEdges;
+}
+
+// inverse of the symmetric positive definite d x d matrix A (row major,
+// overwritten), Gauss-Jordan without pivoting. False if near singular.
+static bool nullInvertSpd(float *A, float *Ainv, int d) {
+    for (int i = 0; i < d*d; i++)
+        Ainv[i] = 0.f;
+    for (int i = 0; i < d; i++)
+        Ainv[i*d + i] = 1.f;
+    for (int c = 0; c < d; c++) {
+        if (A[c*d + c] < 1e-6f)
+            return false;
+        const float inv = 1.f / A[c*d + c];
+        for (int j = 0; j < d; j++) {
+            A[c*d + j] *= inv;
+            Ainv[c*d + j] *= inv;
+        }
+        for (int r = 0; r < d; r++) {
+            if (r == c) continue;
+            const float f = A[r*d + c];
+            for (int j = 0; j < d; j++) {
+                A[r*d + j] -= f * A[c*d + j];
+                Ainv[r*d + j] -= f * Ainv[c*d + j];
+            }
+        }
+    }
+    return true;
+}
+
+// Enumeration version. Non-negative excitation vectors from Q (n x n, column
+// major, orthonormal: the first 3 columns span the row space of Br, the last
+// n - 3 the nullspace). Writes up to n - 3 vectors to V, scaled to max element
+// 1, and returns how many (0 if the nullspace has no non-negative vector,
+// i.e. the craft cannot hover).
+//
+// All edges are enumerated (pool of P unit edges with 4 nonzeros each, so a
+// dot product costs ~8 flops). Then d are picked greedily, the first furthest
+// from the uniform thrust direction, then each furthest from the span of the
+// previous ones: pivoted Cholesky of the pool's Gram matrix, one column of
+// dot products per pick (P * (8 + 2 k) flops). Then the best swaps: with
+// H = inverse Gram matrix of the picked set S, c = H g (g: dot products of
+// edge e with S) and r = 1 - g^T c (squared distance of e from span S),
+// replacing pick i by e multiplies the Gram determinant by r H_ii + c_i^2.
+// The best (i, e) is applied while it improves (P * d^2 flops per swap).
+static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][NULL_EXC_MAX_MOTORS]) {
+    const int d = n - 3;
+    if ((d < 1) || (d > NULL_EXC_MAX_VECS))
+        return 0;
+
+    nullEdge_t pool[NULL_EXC_MAX_POOL];
+    const int P = nullEdges(n, Q, pool);
+    if (P == 0)
+        return 0;
+
+    // greedy: pivoted Cholesky. r[e]: squared distance of edge e from the
+    // span of the picked ones, L[k][e]: the Cholesky factor
+    float r[NULL_EXC_MAX_POOL];
+    float L[NULL_EXC_MAX_VECS][NULL_EXC_MAX_POOL];
+    int S[NULL_EXC_MAX_VECS];
+
+    int first = 0;
+    float w[NULL_EXC_MAX_MOTORS];
+    if (nullUniformDirection(n, &Q[3*n], w)) {
+        float best = -1.f;
+        for (int e = 0; e < P; e++) {
+            float dot = 0.f;
+            for (int i = 0; i < 4; i++)
+                dot += pool[e].x[i] * w[pool[e].F[i]];
+            if (1.f - dot*dot > best) {
+                best = 1.f - dot*dot;
+                first = e;
+            }
+        }
+    }
+    for (int e = 0; e < P; e++)
+        r[e] = 1.f;
+
+    int numVecs = 0;
+    int p = first;
+    while (true) {
+        const float invSqrt = 1.f / sqrtf(r[p]);
+        for (int e = 0; e < P; e++) {
+            float l = nullEdgeDot(&pool[e], &pool[p]);
+            for (int j = 0; j < numVecs; j++)
+                l -= L[j][e] * L[j][p];
+            l *= invSqrt;
+            L[numVecs][e] = l;
+            r[e] -= l * l;
+        }
+        S[numVecs++] = p;
+        if (numVecs == d)
+            break;
+        p = -1;
+        float best = sq(NULL_EXC_MIN_DIST);
+        for (int e = 0; e < P; e++) {
+            if (r[e] > best) {
+                best = r[e];
+                p = e;
+            }
+        }
+        if (p < 0)
+            break; // C has fewer dimensions than Nr
+    }
+
+    // refinement: best swaps
+    for (int swap = 0; (swap < NULL_EXC_MAX_SWAPS) && (numVecs == d) && (d > 1); swap++) {
+        float G[NULL_EXC_MAX_VECS * NULL_EXC_MAX_VECS], H[NULL_EXC_MAX_VECS * NULL_EXC_MAX_VECS];
+        for (int i = 0; i < d; i++)
+            for (int j = 0; j <= i; j++)
+                G[i*d + j] = G[j*d + i] = nullEdgeDot(&pool[S[i]], &pool[S[j]]);
+        if (!nullInvertSpd(G, H, d))
+            break;
+
+        float bestGain = 1.f + 1e-3f;
+        int bestI = -1, bestE = -1;
+        for (int e = 0; e < P; e++) {
+            float g[NULL_EXC_MAX_VECS], c[NULL_EXC_MAX_VECS];
+            for (int i = 0; i < d; i++)
+                g[i] = nullEdgeDot(&pool[e], &pool[S[i]]);
+            float gc = 0.f;
+            for (int i = 0; i < d; i++) {
+                c[i] = 0.f;
+                for (int j = 0; j < d; j++)
+                    c[i] += H[i*d + j] * g[j];
+                gc += g[i] * c[i];
+            }
+            const float re = MAX(1.f - gc, 0.f);
+            for (int i = 0; i < d; i++) {
+                const float gain = re * H[i*d + i] + c[i] * c[i];
+                if (gain > bestGain) {
+                    bestGain = gain;
+                    bestI = i;
+                    bestE = e;
+                }
+            }
+        }
+        if (bestI < 0)
+            break;
+        S[bestI] = bestE;
+    }
+
+    for (int v = 0; v < numVecs; v++) {
+        for (int j = 0; j < n; j++)
+            V[v][j] = 0.f;
+        for (int i = 0; i < 4; i++)
+            V[v][pool[S[v]].F[i]] = pool[S[v]].x[i];
+    }
+    nullScaleVectors(n, V, numVecs);
+    return numVecs;
+}
+
+#endif // LEARNER_NULL_EXC_LP
+
+// the motors that reach the actuators (prober_act_mask), in actuator order
 static NOINLINE bool initNullExcitationMotors(void) {
     int m = 0;
     for (int act = 0; act < indiRun.actNum; act++) {
         if ((indiRun.actType[act] == INDI_ACT_TYPE_MOTOR) && learnerQueryActuatorSelected(act)) {
-            if (m >= NULL_EXC_NUM_MOTORS) {
+            if (m >= NULL_EXC_MAX_MOTORS) {
                 return false;
             }
             nullExc.act[m++] = act;
         }
     }
-    return (m == NULL_EXC_NUM_MOTORS);
+    nullExc.n = m;
+    return (m >= NULL_EXC_MIN_MOTORS);
+}
+
+// excitation vectors from the learned rotational effectiveness, or the
+// hardcoded pairs (6 motors). Call after initNullExcitationMotors. Returns
+// false if there is nothing to excite.
+static NOINLINE bool initNullExcitationVectors(void) {
+    const int n = nullExc.n;
+    learnerNullExcNumVecs = 0;
+    learnerNullExcVecsLearned = false;
+    learnerNullExcVecsStatus = NULL_EXC_VECS_NO_NULLSPACE;
+
+    // rows of rotNull/rotRange are the learner motors (learner_act_mask),
+    // packed. They must be the excited motors (prober_act_mask).
+    if ((learnRun.numMotors == n) && calculateRotNullspace() && (sizeRotNull == n - 3)) {
+        float Q[NULL_EXC_MAX_MOTORS * NULL_EXC_MAX_MOTORS]; // rows in the order of nullExc.act
+        int row = 0;
+        bool sameMotors = true;
+        for (int act = 0; act < indiRun.actNum; act++) {
+            if (!(learnerConfig()->actMask & (1 << act)) || (indiRun.actType[act] != INDI_ACT_TYPE_MOTOR)) {
+                continue; // as in updateLearnedParameters
+            }
+            int m = 0;
+            while ((m < n) && (nullExc.act[m] != act))
+                m++;
+            if ((m == n) || (row >= n)) {
+                sameMotors = false;
+                break;
+            }
+            for (int col = 0; col < n; col++)
+                Q[m + col*n] = (col < 3) ? rotRange[row + col*n] : rotNull[row + (col - 3)*n];
+            row++;
+        }
+        if (sameMotors && (row == n)) {
+            learnerNullExcNumVecs = nullspaceExcitationVectors(n, Q, learnerNullExcVecs);
+            learnerNullExcVecsLearned = (learnerNullExcNumVecs > 0);
+            learnerNullExcVecsStatus = learnerNullExcVecsLearned ? NULL_EXC_VECS_LEARNED : NULL_EXC_VECS_NOT_HOVERABLE;
+        } else {
+            learnerNullExcVecsStatus = NULL_EXC_VECS_OTHER_MOTORS;
+        }
+    }
+
+#ifdef NULL_EXC_HAVE_FALLBACK
+    if ((learnerNullExcNumVecs == 0) && (n == 6)) {
+        for (int v = 0; v < NUM_TEST_NULL_VECS; v++)
+            for (int m = 0; m < 6; m++)
+                learnerNullExcVecs[v][m] = testRotNull[v][m];
+        learnerNullExcNumVecs = NUM_TEST_NULL_VECS;
+    }
+#endif
+    return (learnerNullExcNumVecs > 0);
 }
 
 static NOINLINE void startNullVec(timeUs_t current, int vec) {
@@ -1609,9 +2317,18 @@ static NOINLINE void startNullVec(timeUs_t current, int vec) {
     const float gyroMax = proberConfig()->gyroMax > 0 ? (float)proberConfig()->gyroMax : 1600.f;
     for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
         const float g = gyro.gyroADCf[axis];
-        nullExc.minGyro[axis] = g + (-gyroMax - g) / (NUM_TEST_NULL_VECS - vec);
-        nullExc.maxGyro[axis] = g + (+gyroMax - g) / (NUM_TEST_NULL_VECS - vec);
+        nullExc.minGyro[axis] = g + (-gyroMax - g) / (learnerNullExcNumVecs - vec);
+        nullExc.maxGyro[axis] = g + (+gyroMax - g) / (learnerNullExcNumVecs - vec);
     }
+}
+
+// returns false if there is nothing to excite. NOINLINE: keeps the query
+// state machine (inlined into getSetpoints, FAST_CODE) small, ITCM is full.
+static NOINLINE bool startNullExcitation(timeUs_t current) {
+    if (!initNullExcitationMotors() || !initNullExcitationVectors())
+        return false;
+    startNullVec(current, 0);
+    return true;
 }
 
 // returns true when the sequence is finished. NOINLINE: the query state
@@ -1628,8 +2345,8 @@ static NOINLINE bool runNullExcitation(timeUs_t current) {
 
     timeDelta_t t = cmpTimeUs(current, nullExc.vecStartUs);
     if (t >= stepUs + rampUs + gapUs) {
-        if (nullExc.vec + 1 >= NUM_TEST_NULL_VECS) {
-            nullExc.vec = NUM_TEST_NULL_VECS;
+        if (nullExc.vec + 1 >= learnerNullExcNumVecs) {
+            nullExc.vec = learnerNullExcNumVecs;
             return true;
         }
         startNullVec(current, nullExc.vec + 1);
@@ -1652,20 +2369,20 @@ static NOINLINE bool runNullExcitation(timeUs_t current) {
         }
     }
 
-    const float *v = testRotNull[nullExc.vec];
+    const float *v = learnerNullExcVecs[nullExc.vec];
 
-    // clamp the amplitude so no motor exceeds 1: the whole vector is
-    // scaled, so the torque-free direction is kept. Vector elements must be
-    // >= 0 (motors start from 0 excitation).
-    for (int m = 0; m < NULL_EXC_NUM_MOTORS; m++) {
-        if (v[m] > 1e-4f) {
-            amp = MIN(amp, 1.f / v[m]);
-        }
-    }
-    amp = MAX(amp, 0.f);
-
-    for (int m = 0; m < NULL_EXC_NUM_MOTORS; m++) {
-        outputFromLearningQuery[nullExc.act[m]] = constrainf(amp * v[m], 0.f, 1.f);
+    // The vectors are torque-free in thrust (u, the unit of the effectiveness,
+    // u = (omega / omegaMax)^2), the excitation is a command d, and thrust is
+    // not linear in d. The amplitude is the command of the largest element
+    // (max element of v is 1): u = outputCurve(amp) * v, d = linearization(u),
+    // per motor. For pairs with equal elements this is d = amp * v.
+    // Vector elements must be >= 0 (motors start from 0 excitation).
+    amp = constrainf(amp, 0.f, 1.f);
+    for (int m = 0; m < nullExc.n; m++) {
+        actLin_t *lin = &indiRun.lin[nullExc.act[m]];
+        const float uMax = indiOutputCurve(lin, amp);
+        const float d = (v[m] >= 1.f) ? amp : indiLinearization(lin, uMax * MAX(v[m], 0.f));
+        outputFromLearningQuery[nullExc.act[m]] = constrainf(d, 0.f, 1.f);
     }
 
     return false;
@@ -1909,10 +2626,9 @@ doMore:
             }
 
             if (proberRuntime.isFinished) {
-                // all motors done, or timeout reached. Multirotors with 6
-                // motors continue with the nullspace excitation.
-                if (config->nullEnable && initNullExcitationMotors()) {
-                    startNullVec(current, 0);
+                // all motors done, or timeout reached. Multirotors with 5 or
+                // more motors continue with the nullspace excitation.
+                if (config->nullEnable && startNullExcitation(current)) {
                     isRunningNullExcitation = true;
                     goto doMore;
                 }

@@ -272,11 +272,28 @@ its own task (`updateThrowFallStateMachine()`, `flight/throw.c`).
   `d` is the excitation, `FULL` runs INDI normally and adds the excitation to
   its `d`, `RATE` is zero-rate control on top (see below). The catapult has
   precedence while it launches.
-- **Nullspace excitation** (`learner_null_*`, multirotors with exactly 6
-  motors in `prober_act_mask`): after the prober, still in `ACTIVE`, the motor
-  pairs 1+4, 2+5, 3+6 (hardcoded, assumes alternating spin directions) get a
-  step/ramp each, then `learner_null_gap_ms` pause (`runNullExcitation()`).
-  Counts as probing for the learner.
+- **Nullspace excitation** (`learner_null_*`, multirotors with 5 to 8
+  motors in `prober_act_mask`; quads are skipped): after the prober, still in
+  `ACTIVE`, up to n - 3 non-negative vectors in the nullspace of the learned
+  rotational effectiveness get a step/ramp each, then `learner_null_gap_ms`
+  pause (`runNullExcitation()`). Counts as probing for the learner. The
+  vectors are computed when the excitation starts
+  (`initNullExcitationVectors()`): `calculateRotNullspace()` (QR, shared with
+  `calculateHoverAttitude()`, also stores the row space `rotRange`), then
+  `nullspaceExcitationVectors()` picks n - 3 edges of the cone
+  nullspace n R^n+ (n - 4 zero motors). Default: all C(n, 4) candidates
+  are enumerated (`nullEdges()`; with the zero motors fixed, the other 4
+  follow from 4 of the C(n, 3) precomputed 3x3 minors of the row-space basis
+  Q1, always 3 x 4), then picked greedily (pivoted Cholesky on the edges'
+  Gram matrix, edges stored sparse) and improved by best-gain swaps (inverse
+  Gram matrix of the picked set). `LEARNER_NULL_EXC_LP`: LP vertices of
+  `{Q1^T x = 0, 1^T x = 1, x >= 0}` (`nullLp*`, 4-row simplex), greedy plus
+  swap sweeps. The enumeration is faster up to ~10 motors, the LP beyond. Needs
+  `learner_act_mask` to select the same motors and fx learned while probing;
+  otherwise (status in `learnerNullExcVecsStatus`) 6 motors use the hardcoded
+  pairs 1+4, 2+5, 3+6 and other counts skip the excitation. The vectors are in
+  thrust `u`; the amplitude is the command `d` of the largest motor, the others
+  are mapped through `indiOutputCurve`/`indiLinearization`.
 - **`RATE` control** (default for the nullspace excitation): INDI runs on top
   of the excitation as zero-rate control: non-incremental, force rows zeroed,
   no rpm loop, and motor `du_max` lowered so the excitation is never cut
