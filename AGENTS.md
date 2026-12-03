@@ -101,7 +101,8 @@ a `position_attitude_mapping_t` value with a matching entry in
 
 `flight/wind_estimator.c`, compiled with `USE_TRAJECTORY_TRACKER`. While the
 spin mode (`initSpinTrajectoryTracker()`, keyboard `9`, then `2`/`3` for the
-yaw rate) is in control, it fits the horizontal thrust axis (-z of the hover
+yaw rate, or the TRAJECTORY switch, see the waypoint mode notes) is in control,
+it fits the horizontal thrust axis (-z of the hover
 frame, `getHoverAttitudeQuaternion()`) in NED against the heading:
 mean + harmonics up to `WIND_EST_HARMONICS` (least squares in running-mean
 form, one shared 5x5 normal matrix for N and E). The mean term points upwind
@@ -262,12 +263,39 @@ copy each occurrence.
    The blackbox `flightModeFlags` field logs the *box* (switch) states
    (`rcModeActivationMask`, `boxId_e` bit order), not `flightModeFlags_e`.
 
+Exception: `BOXTRAJECTORY` / `TRAJECTORY_MODE` (bit 18) is appended at the end of
+`boxId_e`, not in the flight mode block, so no box index shifted (no PG bump, old
+`aux` settings, blackbox box bits and the mockup's `boxId` stay valid). It is not in
+`BOXID_TO_FLIGHT_MODE_MAP_INITIALIZER`; `getBoxIdState()` reports the flag. The
+blackbox box field only holds the first 32 boxes, so its switch state is not logged.
+
 Waypoint mode specifics: the plan is the `positionWaypoints[]` table in
 `flight/pos_ctl.c`, or `positionWaypointsLong[]` (legs (-5,-5) to (+5,+5), fast
-legs at 5 m/s) with `position_waypoint_plan = 1`; latched when a plan starts. `position_velocity_ramp` (cm/s², 0 = off) rate-limits the velocity setpoint of the position loop (`posRampVelSp()` in `posGetAccSpNed()`), so a new leg does not step the acceleration setpoint; slowing down is not limited, and the ramp restarts from the velocity estimate after the tracker or a gap. Edge handling (start at the first waypoint, resume, arrest
+legs at 5 m/s) with `position_waypoint_plan = 1`; latched when a plan starts. The plan
+is relative: when a new plan starts (not resumed), its first waypoint is put at the
+current position and altitude (`waypointOrigin`, latched in the first loop that is armed
+and not holding idle before a throw), the others keep their offset to it; the into-wind
+turn (`position_waypoints_into_wind`) turns the plan about that point and is latched at
+the same moment. `position_velocity_ramp` (cm/s², 0 = off) rate-limits the velocity setpoint of the position loop (`posRampVelSp()` in `posGetAccSpNed()`), so a new leg does not step the acceleration setpoint; slowing down is not limited, and the ramp restarts from the velocity estimate after the tracker or a gap. Edge handling (start at the first waypoint, resume, arrest
 motion on switch-off, auto-off when finished) is in `updateWaypointMode()`.
 `core.c` only enables `WAYPOINT_MODE` on the rising edge of
 `BOXWAYPOINTS && POSITION_MODE`, so the auto-off sticks until the switch is cycled.
+Stick takeover (`position_stick_takeover`, default 1, off in the DarkO TTH profiles) is
+blocked in waypoint mode and during the trajectory sequence.
+
+Trajectory mode (`BOXTRAJECTORY`, `TRAJECTORY_MODE`, `USE_TRAJECTORY_TRACKER`) is the spin
+of the wind simulations as a switch: `updateTrajectoryMode()` in `pos_ctl.c` starts the
+tracker's spin mode at the current position and heading (resets the wind estimator),
+`TRAJECTORY_SPIN_REVS` (2) turns at `TRAJECTORY_SPIN_RATE` (10 s per turn) positive, the
+same back negative, then stops the tracker (hold at its origin) and switches the flag off.
+Switch off: stop and hold. `core.c` handles the edges like `WAYPOINT_MODE` (the waypoint
+switch has precedence). The sequence only starts once the flag has been on for
+`TRAJECTORY_ENGAGE_DELAY_US` (0.5 s) while armed and not holding idle, and the flag has
+to come on while flying; until then nothing is changed (tracker, setpoint, wind estimate,
+`tt_active`), so a 3-way selector OFF / TRAJECTORY / WAYPOINT (DarkO TTH profiles) can
+pass through it. The flag itself is not in `fc_phase`. MOCKUP doesn't run
+`processRxModes()`, so the SIL sets the flag directly:
+`windSpinTailsitterSim.py --trajectory-mode [--trajectory-off-after S] --switch-transients`.
 
 ## Adding a serial peripheral driver (e.g. Feetech servos, T4 board)
 

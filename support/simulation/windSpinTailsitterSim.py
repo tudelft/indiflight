@@ -4,6 +4,12 @@
 # one or both yaw directions. With --analyse, the log is decoded afterwards and
 # the estimate compared with the true wind direction.
 #
+# With --trajectory-mode, the spin is the firmware's TRAJECTORY_MODE sequence instead of
+# the keys (BOXTRAJECTORY, pos_ctl.c updateTrajectoryMode(): 2 turns each way at 10 s per
+# turn, then hold); --trajectory-off-after switches it off early. --switch-transients
+# pulses the TRAJECTORY flag shorter than its engage delay where a 3-way selector
+# (OFF / TRAJECTORY / WAYPOINT) passes through it, and checks that nothing reacted.
+#
 # With --waypoints, the craft then flies the waypoint plan of flight/pos_ctl.c
 # (WAYPOINT_MODE). With position_waypoints_into_wind = 1 in the profile, the plan
 # is turned so that its fast legs are flown into the estimated wind. The log is
@@ -69,6 +75,10 @@ if __name__=="__main__":
     parser.add_argument("--spin-revs", required=False, type=float, default=1.5, help="Revolutions per spin direction")
     parser.add_argument("--spin-dirs", required=False, choices=["pos", "neg", "both", "none"], default="both", help="Yaw direction(s): pos, neg, pos then neg, or none (no spin: hover for --hover-time, then the waypoints)")
     parser.add_argument("--hover-time", required=False, type=float, default=10., help="Seconds after launch before spinning")
+    parser.add_argument("--trajectory-mode", required=False, action="store_true", help="Spin with the firmware's TRAJECTORY_MODE sequence (2 turns each way, 10 s per turn) instead of the keys. --spin-* are ignored")
+    parser.add_argument("--trajectory-off-after", required=False, type=float, default=None, metavar="S", help="With --trajectory-mode: switch TRAJECTORY_MODE off this many seconds after switching it on")
+    parser.add_argument("--switch-transients", required=False, action="store_true", help="Pulse TRAJECTORY_MODE shorter than its engage delay: in the hover before the spin (0.4 s), before the waypoints and after them (--transient-ms), as a 3-way selector passing through it")
+    parser.add_argument("--transient-ms", required=False, type=float, default=40., help="Length of the pass-through pulses of --switch-transients")
     parser.add_argument("--waypoints", required=False, action="store_true", help="After the spin, stop it and fly the waypoint plan of pos_ctl.c (WAYPOINT_MODE)")
     parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
     parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6, or pp2.position_max_downwards_accel=1000 for position profile 2. Can be repeated")
@@ -248,6 +258,14 @@ if __name__=="__main__":
     spin_time = args.spin_revs * 2.*np.pi / spin_rate # per direction
     dt = 0.000125 # 8kHz
     t_spin = t_launch + args.hover_time
+    if args.trajectory_mode:
+        TRAJ_ENGAGE_DELAY = 0.5 # s, TRAJECTORY_ENGAGE_DELAY_US
+        spin_rate = 2.*np.pi/10. # TRAJECTORY_SPIN_RATE
+        spin_dirs = [+1, -1]
+        spin_time = 2. * 2.*np.pi / spin_rate # TRAJECTORY_SPIN_REVS per direction
+        if args.trajectory_off_after is not None:
+            spin_time = min(spin_time, max(0., args.trajectory_off_after - TRAJ_ENGAGE_DELAY) / 2.)
+        spin_time += TRAJ_ENGAGE_DELAY / 2. # timing only: t_spin_end is when the sequence should be over
     t_spin_end = t_spin + len(spin_dirs) * spin_time
     T = t_spin_end + 2. # s
     if args.waypoints:
@@ -257,6 +275,15 @@ if __name__=="__main__":
     t_waypoints = t_spin_end + 2. # s
     waypoints_on = False
     waypoints_done_t = None
+    traj_on_t = None    # --trajectory-mode: TRAJECTORY_MODE switched on
+    traj_done_t = None  # the firmware switched it off (sequence done), or we did
+    pulses = []         # --switch-transients: (t_on, t_off) of the pass-through pulses
+    pulse_off_t = None  # end of the running pulse
+    pulse_due = []      # start times of the pulses still to come (before waypoints / after them: added when known)
+    if args.switch_transients:
+        if sil is None:
+            raise ArgumentTypeError("--switch-transients only works for SIL")
+        pulse_due.append((t_spin - 3., 0.4)) # in the hover: just below the engage delay
     trace = [] # t, position, velocity, wind, quaternion, airspeed (every 10 ms)
     dt_rt = None if args.no_real_time else 1*dt
     armed = False
@@ -273,7 +300,34 @@ if __name__=="__main__":
             sil.mockup.arm() if sil else None
             armed = True
 
-        if sil is not None:
+        if sil is not None and args.switch_transients:
+            if pulse_off_t is not None and sim.t >= pulse_off_t:
+                sil.mockup.disableFlightMode(flightModeFlags.TRAJECTORY_MODE)
+                pulse_off_t = None
+            elif pulse_off_t is None and pulse_due and sim.t >= pulse_due[0][0]:
+                length = pulse_due.pop(0)[1]
+                print(f"\nt={sim.t:.2f}s: TRAJECTORY pulse {1e3*length:.0f} ms")
+                sil.mockup.enableFlightMode(flightModeFlags.TRAJECTORY_MODE)
+                pulses.append((sim.t, sim.t + length))
+                pulse_off_t = sim.t + length
+
+        if sil is not None and args.trajectory_mode:
+            fw_traj = bool(sil.mockup.flightModeFlags.value & flightModeFlags.TRAJECTORY_MODE)
+            if traj_on_t is None and sim.t > t_spin:
+                print(f"\nt={sim.t:.1f}s: TRAJECTORY on")
+                sil.mockup.enableFlightMode(flightModeFlags.TRAJECTORY_MODE)
+                traj_on_t = sim.t
+            elif traj_on_t is not None and traj_done_t is None:
+                if args.trajectory_off_after is not None and sim.t >= traj_on_t + args.trajectory_off_after:
+                    print(f"\nt={sim.t:.1f}s: TRAJECTORY switched off")
+                    sil.mockup.disableFlightMode(flightModeFlags.TRAJECTORY_MODE)
+                    traj_done_t = sim.t
+                elif i % 80 == 0 and not fw_traj:
+                    print(f"\nt={sim.t:.1f}s: TRAJECTORY done (switched off by the firmware)")
+                    traj_done_t = sim.t
+            if traj_done_t is not None and not waypoints_on:
+                t_waypoints = traj_done_t + 2.
+        elif sil is not None:
             phase = int((sim.t - t_spin) // spin_time) if sim.t > t_spin else -1
             if (phase != spin_phase) and (0 <= phase < len(spin_dirs)):
                 d = spin_dirs[phase]
@@ -290,7 +344,10 @@ if __name__=="__main__":
                 stopped = True
 
         if args.waypoints and sil is not None:
-            if not waypoints_on and sim.t > t_waypoints:
+            if args.switch_transients and not waypoints_on and len(pulses) == 1 and not pulse_due \
+                    and sim.t > t_waypoints - args.transient_ms * 1e-3 and (not args.trajectory_mode or traj_done_t is not None):
+                pulse_due.append((sim.t, args.transient_ms * 1e-3)) # selector OFF -> WAYPOINT passes TRAJECTORY
+            if not waypoints_on and sim.t > t_waypoints and pulse_off_t is None and (len(pulses) != 1 or not args.switch_transients):
                 print(f"\nt={sim.t:.1f}s: waypoints")
                 sil.mockup.enableFlightMode(flightModeFlags.WAYPOINT_MODE)
                 waypoints_on = True
@@ -298,13 +355,17 @@ if __name__=="__main__":
                     and not (sil.mockup.flightModeFlags.value & flightModeFlags.WAYPOINT_MODE):
                 waypoints_done_t = sim.t # firmware switches the mode off when the plan is finished
                 print(f"\nt={sim.t:.1f}s: waypoints finished")
-            if i % 80 == 0:
-                trace.append(np.concatenate(([sim.t], tail.xI, tail.vI, tail.windI, tail.q, tail.vBa)))
+                if args.switch_transients:
+                    # selector WAYPOINT -> OFF passes TRAJECTORY
+                    pulse_due.append((sim.t + 1., args.transient_ms * 1e-3))
             if waypoints_done_t is not None and sim.t > waypoints_done_t + 3.:
                 break
             if not np.all(np.isfinite(tail.xI)):
                 print(f"\nt={sim.t:.1f}s: state is NaN, stopping")
                 break
+
+        if i % 80 == 0:
+            trace.append(np.concatenate(([sim.t], tail.xI, tail.vI, tail.windI, tail.q, tail.vBa)))
 
         sim.tick(dt)
 
@@ -317,8 +378,12 @@ if __name__=="__main__":
         sil.mockup.disarm() # flushes the log
         from indiflight_log_tools import IndiflightLog
         logfile = sorted(glob.glob("logs-mockup/LOG*.BFL"))[-1]
-        d = IndiflightLog(logfile).data
+        log = IndiflightLog(logfile)
+        d = log.data
         log_df = d
+        # timeS starts at 0 with the first frame; simT is the time of the simulation (the SIL clock
+        # is the simulation clock, raw time is in us since its start)
+        log_df["simT"] = log_df["timeS"] + 1e-6 * float(log.raw["time"].iloc[0])
         r = d[d["wind_state"] > 0].iloc[-1] # the estimator resets at disarm
         state = int(r["wind_state"])
         est = np.degrees(r["wind_dir"]) % 360.
@@ -331,6 +396,73 @@ if __name__=="__main__":
         print(f"  tilt {np.degrees(np.arcsin(min(1., np.hypot(r['wind_tilt[0]'], r['wind_tilt[1]'])))):.1f} deg, "
               f"body bias fwd {r['wind_bias[0]']:+.3f} right {r['wind_bias[1]']:+.3f}, "
               f"swept +{np.degrees(r['wind_swept[0]']):.0f} / -{np.degrees(r['wind_swept[1]']):.0f} deg")
+
+    #%% TRAJECTORY_MODE sequence and the switch transients (needs --analyse)
+    if log_df is not None and (args.trajectory_mode or args.switch_transients):
+        d = log_df
+        ts = d["simT"].to_numpy()
+        tt = d["tt_active"].to_numpy().astype(int)
+        sp = d[["posSp[0]", "posSp[1]", "posSp[2]"]].to_numpy()
+        fcp = d["fc_phase"].to_numpy().astype(int)
+        wst = d["wind_state"].to_numpy().astype(int)
+        wdir = d["wind_dir"].to_numpy()
+        on = np.flatnonzero(np.diff(tt) > 0) + 1
+        off = np.flatnonzero(np.diff(tt) < 0) + 1
+        print("\n--- trajectory / switch transients ---")
+        print(f"tracker runs (tt_active rising edges): {len(on)} at t = {[round(float(ts[k]), 2) for k in on]}, "
+              f"ends at t = {[round(float(ts[k]), 2) for k in off]}")
+        summary.update(tt_runs=int(len(on)), tt_on_s=[float(ts[k]) for k in on], tt_off_s=[float(ts[k]) for k in off])
+        if args.trajectory_mode and len(on):
+            k0 = on[0]
+            k1 = off[0] if len(off) else len(ts) - 1
+            run = slice(k0, k1)
+            # heading turned, from the craft's hover attitude in the trace: yaw of the body x axis
+            # projected to the horizontal (tailsitter in hover: x axis up, so use the -z body axis = belly/forward)
+            tr = np.array(trace)
+            q = tr[:, 10:14] # w x y z, body to NED
+            def rot(qq, v):
+                w, x, y, z = qq.T
+                R = np.array([[1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y)],
+                              [2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x)],
+                              [2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)]]).transpose(2, 0, 1)
+                return R @ v
+            fwd = rot(q, np.array([0., 0., -1.]))
+            psi = np.unwrap(np.arctan2(fwd[:, 1], fwd[:, 0]))
+            m = (tr[:, 0] >= ts[k0]) & (tr[:, 0] <= ts[k1])
+            turned = np.degrees(psi[m] - psi[m][0])
+            dur = float(ts[k1] - ts[k0])
+            drift = float(np.max(np.hypot(*(sp[run, :2] - sp[k0, :2]).T)))
+            print(f"run: {dur:.1f} s (sequence 40 s), heading turned: max {turned.max():+.0f} deg, min {turned.min():+.0f} deg, "
+                  f"at the end {turned[-1]:+.0f} deg; setpoint moved {drift:.3f} m during the run")
+            after = (ts > ts[k1]) & (ts < ts[k1] + 2.)
+            hold_moved = float(np.max(np.hypot(*(sp[after, :2] - sp[k1, :2]).T))) if after.any() else float('nan')
+            print(f"after the run: tt_active {int(tt[after].max()) if after.any() else -1}, setpoint moved {hold_moved:.3f} m in 2 s (hold)")
+            m3 = (tr[:, 0] >= ts[k0]) & (tr[:, 0] <= ts[k1] + 3.)
+            settled = float(np.degrees(psi[m3][-1] - psi[m][0]))
+            print(f"heading 3 s after the run: {settled:+.0f} deg from the start heading")
+            summary.update(traj_run_s=dur, traj_turned_max_deg=float(turned.max()), traj_turned_min_deg=float(turned.min()),
+                           traj_turned_end_deg=float(turned[-1]), traj_heading_3s_after_deg=settled, traj_hold_moved_m=hold_moved)
+        for (t_on, t_off) in pulses:
+            w = (ts >= t_on - 0.05) & (ts <= t_off + 0.6) # through the engage delay
+            if args.waypoints and waypoints_on and abs(t_off - t_waypoints) < 0.1:
+                w = (ts >= t_on - 0.05) & (ts <= t_off) # waypoints start right after this pulse
+            if not w.any():
+                print(f"pulse at t={t_on:.2f}: not in the log")
+                continue
+            k = np.flatnonzero(w)
+            dsp = float(np.max(np.linalg.norm(sp[k] - sp[k[0]], axis=1)))
+            same = dict(tt_active=bool(np.all(tt[k] == tt[k[0]])), fc_phase=bool(np.all(fcp[k] == fcp[k[0]])),
+                        wind_state=bool(np.all(wst[k] == wst[k[0]])), wind_dir=bool(np.all(wdir[k] == wdir[k[0]])))
+            ok = all(same.values()) and dsp < 0.01
+            print(f"pulse t={t_on:.2f}..{t_off:.2f} s: {'OK' if ok else 'REACTED'} (setpoint moved {dsp:.4f} m, unchanged: {same})")
+            summary.setdefault("pulses", []).append(dict(t_on=float(t_on), t_off=float(t_off), ok=bool(ok), setpoint_moved_m=dsp, **same))
+        if len(on):
+            # the wind estimate is reset only when a spin starts: after the (first) run it must stay
+            k1 = off[0] if len(off) else len(ts) - 1
+            later = ts > ts[k1] + 0.1
+            if later.any():
+                print(f"wind estimate after the run: wind_dir constant {bool(np.all(wdir[later] == wdir[later][0]))}, "
+                      f"wind_state values {sorted(set(wst[later].tolist()))}")
 
     #%% waypoint flight: crash check and headwind
     if args.waypoints and sil is not None:
@@ -367,12 +499,21 @@ if __name__=="__main__":
 
         # what the plan did, from the log (needs --analyse): waypoint switches and the distance to the active waypoint
         if args.waypoints and len(wp) > 0 and log_df is not None:
-            lw = log_df[log_df["timeS"] >= t_waypoints]
+            lw = log_df[log_df["simT"] >= t_waypoints]
             sp = lw[["posSp[0]", "posSp[1]", "posSp[2]"]].to_numpy()
             ps = lw[["pos[0]", "pos[1]", "pos[2]"]].to_numpy()
+            # origin of the plan: the first waypoint is put where the craft is when the plan starts
+            kw = np.flatnonzero(lw["fc_phase"].to_numpy().astype(int) & (1 << 11))
+            if len(kw):
+                k = kw[0]
+                print(f"plan start at t={lw['simT'].iloc[k]:.2f} s: craft at N {ps[k, 0]:+.2f} E {ps[k, 1]:+.2f} D {ps[k, 2]:+.2f} m, "
+                      f"first setpoint N {sp[k, 0]:+.2f} E {sp[k, 1]:+.2f} D {sp[k, 2]:+.2f} m "
+                      f"(height of the plan from then on: {np.unique(np.round(sp[k:, 2], 2))} m)")
+                summary.update(plan_start_pos=[float(x) for x in ps[k]], plan_first_sp=[float(x) for x in sp[k]],
+                               plan_heights=[float(x) for x in np.unique(np.round(sp[k:, 2], 2))])
             switches = np.flatnonzero(np.linalg.norm(np.diff(sp, axis=0), axis=1) > 0.05) + 1
             hdist = np.hypot(*(sp - ps)[:, :2].T)
-            t_end = lw["timeS"].to_numpy()
+            t_end = lw["simT"].to_numpy()
             last = t_end > t_end[-1] - 5.
             summary.update(waypoint_switches=int(len(switches)), last_switch_s=float(t_end[switches[-1]] - t_waypoints) if len(switches) else None,
                            final_dist_m=float(hdist[last].mean()), height_err_max_m=float(np.abs((sp - ps)[:, 2]).max()),

@@ -42,6 +42,7 @@ class flightModeFlags():
     LEARNER_MODE     = (1 << 15)
     PID_MODE         = (1 << 16)
     NN_MODE          = (1 << 17)
+    TRAJECTORY_MODE  = (1 << 18)
 
 class flightLogDisarmReason():
     DISARM_REASON_SWITCH = 4

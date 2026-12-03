@@ -172,6 +172,10 @@ float getSpinRateTrajectoryTracker(void) {
     return tt_spin_mode ? tt_speed_factor : 0.f;
 }
 
+float getProgressTrajectoryTracker(void) {
+    return tt_progress;
+}
+
 void getRefsTrajectoryTracker(float p) {
     // hard coded circular trajectory with radius R
     // x(t)   = R*cos(p(t))

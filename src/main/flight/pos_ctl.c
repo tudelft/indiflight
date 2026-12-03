@@ -114,6 +114,8 @@ static biquadFilter_t posVelFilter[3];
 // Edit this plan and POSITION_WAYPOINT_COUNT to define an automatic flight.
 // The plan is flown in WAYPOINT_MODE (BOXWAYPOINTS, on top of POSITION_MODE).
 // position_waypoint_plan selects it (0) or positionWaypointsLong (1) below.
+// Locations are relative: the first waypoint is put where the craft is when the plan starts
+// (getWaypoint(), waypointOrigin), so only the offsets to the first waypoint matter.
 #define POSITION_WAYPOINT_COUNT 16
 static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = { 
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 10.f, .heading = DEGREES_TO_RADIANS(161.f) },
@@ -182,18 +184,25 @@ static const positionWaypoint_t *positionWaypointPlan = positionWaypoints; // la
 static unsigned int activeWaypointIndex;
 static bool waypointRunActive;  // waypoints drive the position setpoint in this loop
 static bool waypointResumable;  // false: next engagement of WAYPOINT_MODE starts at the first waypoint
+static bool waypointOriginPending; // a new plan was started, origin and turn are latched once flying
 
-// With position_waypoints_into_wind, the plan above is turned about the NED
-// origin so that its upwind bearing (the direction of the legs that should be
+// The plan is flown relative to where the craft is when a new plan starts (not resumed): its first
+// waypoint is put at the current position and altitude (waypointOrigin), the others keep their
+// offset to it. Latched in the first loop of the plan that is armed and not holding idle before a
+// throw, so a plan switched on before arming or the throw starts where the craft is then.
+static fp_vector_t waypointOrigin;
+
+// With position_waypoints_into_wind, the plan above is turned about its first
+// waypoint so that its upwind bearing (the direction of the legs that should be
 // flown as headwind legs) points to where the wind estimate (wind_estimator.c)
-// says the wind comes from. Headings turn with it. The turn is latched when a
-// plan is started from its first waypoint, so it does not change mid-flight. It
+// says the wind comes from. Headings turn with it. The turn is latched with the
+// origin, when a new plan starts, so it does not change mid-flight. It
 // stays 0 if the setting is off or there is no valid wind estimate then.
 // The plan above is written for a leg bearing of 45 deg (NE) being the headwind leg.
 #define POSITION_WAYPOINTS_UPWIND_BEARING_RAD (0.25f * M_PIf)
 static float waypointTurn;    // rad, added to the bearing of every waypoint
 static float waypointTurnSin; // sinf(waypointTurn)
-static float waypointTurnCos; // cosf(waypointTurn)
+static float waypointTurnCos = 1.f; // cosf(waypointTurn)
 
 static void latchWaypointTurn(void)
 {
@@ -209,18 +218,19 @@ static void latchWaypointTurn(void)
     waypointTurnCos = cosf(turn);
 }
 
-// plan entry as flown: location and heading turned by waypointTurn
+// plan entry as flown: offset to the first waypoint turned by waypointTurn (about the first
+// waypoint), then moved to waypointOrigin. Headings turn with it.
 static positionWaypoint_t getWaypoint(unsigned int index)
 {
     positionWaypoint_t waypoint = positionWaypointPlan[index];
-    if (waypointTurn != 0.f) {
-        const float north = waypoint.location.V.X;
-        const float east = waypoint.location.V.Y;
-        waypoint.location.V.X = waypointTurnCos * north - waypointTurnSin * east;
-        waypoint.location.V.Y = waypointTurnSin * north + waypointTurnCos * east;
-        if (waypoint.heading >= 0.f) { // negative: yaw is free
-            waypoint.heading = fmodf(waypoint.heading + waypointTurn + 4.f * M_PIf, 2.f * M_PIf);
-        }
+    const fp_vector_t first = positionWaypointPlan[0].location;
+    const float north = waypoint.location.V.X - first.V.X;
+    const float east = waypoint.location.V.Y - first.V.Y;
+    waypoint.location.V.X = waypointOrigin.V.X + waypointTurnCos * north - waypointTurnSin * east;
+    waypoint.location.V.Y = waypointOrigin.V.Y + waypointTurnSin * north + waypointTurnCos * east;
+    waypoint.location.V.Z = waypointOrigin.V.Z + (waypoint.location.V.Z - first.V.Z);
+    if ((waypointTurn != 0.f) && (waypoint.heading >= 0.f)) { // negative: yaw is free
+        waypoint.heading = fmodf(waypoint.heading + waypointTurn + 4.f * M_PIf, 2.f * M_PIf);
     }
     return waypoint;
 }
@@ -239,7 +249,8 @@ static bool isWaypointReached(unsigned int index)
 // WAYPOINT_MODE runs on top of POSITION_MODE (it is only enabled by core.c while
 // POSITION_MODE is active). Edge handling:
 // - rising edge: start at the first waypoint if the plan was never started, was
-//   finished, or POSITION_MODE was left in between. Otherwise resume the last waypoint.
+//   finished, or POSITION_MODE was left in between (origin at the current position and
+//   altitude, turned into the wind). Otherwise resume the last waypoint (same origin and turn).
 // - falling edge (switch off, POSITION_MODE still on): arrest motion and hold position.
 // - plan finished: WAYPOINT_MODE is switched off here and the final waypoint is held.
 //   core.c only re-enables it after the switch is cycled.
@@ -258,7 +269,7 @@ static void updateWaypointMode(void)
         if (!waypointResumable) {
             activeWaypointIndex = 0;
             positionWaypointPlan = positionWaypointPlans[MIN(posRuntime.waypoint_plan, POSITION_WAYPOINT_PLAN_COUNT - 1)];
-            latchWaypointTurn();
+            waypointOriginPending = true;
         }
         waypointResumable = true;
     } else if (!waypointMode && waypointModePrev && positionMode && ARMING_FLAG(ARMED)) {
@@ -266,9 +277,19 @@ static void updateWaypointMode(void)
     }
     waypointModePrev = waypointMode;
 
-    waypointRunActive = waypointMode && ARMING_FLAG(ARMED);
+    bool idleBeforeThrow = false;
+#ifdef USE_THROW_TO_ARM
+    idleBeforeThrow = throwHoldsIdle();
+#endif
+    waypointRunActive = waypointMode && ARMING_FLAG(ARMED) && !idleBeforeThrow;
     if (!waypointRunActive) {
         return;
+    }
+
+    if (waypointOriginPending) {
+        waypointOriginPending = false;
+        waypointOrigin = posEstNed;
+        latchWaypointTurn();
     }
 
     // advance through all waypoints that are already reached
@@ -302,6 +323,101 @@ static float activeWaypointVelocityLimit(void)
 
     return 0.f;
 }
+
+#ifdef USE_TRAJECTORY_TRACKER
+// TRAJECTORY_MODE (BOXTRAJECTORY, on top of POSITION_MODE, edges in core.c): the spin sequence of the
+// wind simulations (windSpinTailsitterSim.py, default --spin-period 10): the trajectory tracker's spin
+// mode at the current position and heading, TRAJECTORY_SPIN_REVS turns with positive yaw rate, then
+// the same back with negative yaw rate (back to the start heading), then position hold.
+// - The sequence only starts once the flag has been on for TRAJECTORY_ENGAGE_DELAY_US, armed and not
+//   holding idle before a throw. Before that nothing is touched (tracker, setpoint, wind estimator,
+//   integrators, logged tt_active), so passing through the switch position does nothing.
+// - The flag has to come on while flying: if it is already on at arming (or during the idle hold),
+//   the switch has to be cycled.
+// - Done, or the switch off (or the waypoint switch on): stop the tracker and hold its origin, at the
+//   heading where it stopped. Done also switches the flag off, so the switch has to be cycled.
+// - If something else stops the tracker (keyboard 4, dead reckoning, geofence), the sequence ends.
+#ifndef TRAJECTORY_ENGAGE_DELAY_US
+#define TRAJECTORY_ENGAGE_DELAY_US 500000
+#endif
+#ifndef TRAJECTORY_SPIN_RATE
+#define TRAJECTORY_SPIN_RATE (2.f * M_PIf / 10.f) // rad/s, 10 s per turn: 10 key presses of '3' (TT_SPIN_RATE_STEP / 2 each)
+#endif
+#ifndef TRAJECTORY_SPIN_REVS
+#define TRAJECTORY_SPIN_REVS 2 // turns per direction
+#endif
+
+typedef enum {
+    TRAJECTORY_RUN_IDLE = 0,
+    TRAJECTORY_RUN_PENDING,  // flag on, waiting for TRAJECTORY_ENGAGE_DELAY_US
+    TRAJECTORY_RUN_SPIN_POS,
+    TRAJECTORY_RUN_SPIN_NEG,
+} trajectoryRunState_e;
+
+static trajectoryRunState_e trajectoryRunState = TRAJECTORY_RUN_IDLE;
+
+static bool trajectoryRunActive(void)
+{
+    return trajectoryRunState >= TRAJECTORY_RUN_SPIN_POS;
+}
+
+static void endTrajectoryRun(bool done)
+{
+    if (isActiveTrajectoryTracker()) {
+        stopTrajectoryTracker(); // position hold at the spin origin
+    }
+    trajectoryRunState = TRAJECTORY_RUN_IDLE;
+    if (done) {
+        DISABLE_FLIGHT_MODE(TRAJECTORY_MODE); // core.c re-enables it only after the switch is cycled
+    }
+}
+
+static void updateTrajectoryMode(timeUs_t current)
+{
+    static bool flagPrev = false;
+    static timeUs_t risingUs = 0;
+    bool idleBeforeThrow = false;
+#ifdef USE_THROW_TO_ARM
+    idleBeforeThrow = throwHoldsIdle();
+#endif
+    const bool flag = FLIGHT_MODE(TRAJECTORY_MODE) && FLIGHT_MODE(POSITION_MODE) && !FLIGHT_MODE(WAYPOINT_MODE);
+    const bool flying = ARMING_FLAG(ARMED) && !idleBeforeThrow;
+
+    switch (trajectoryRunState) {
+    case TRAJECTORY_RUN_IDLE:
+        if (flag && !flagPrev && flying) {
+            trajectoryRunState = TRAJECTORY_RUN_PENDING;
+            risingUs = current;
+        }
+        break;
+    case TRAJECTORY_RUN_PENDING:
+        if (!flag || !flying) {
+            trajectoryRunState = TRAJECTORY_RUN_IDLE; // a transient: nothing was changed
+        } else if (cmpTimeUs(current, risingUs) >= TRAJECTORY_ENGAGE_DELAY_US) {
+            initSpinTrajectoryTracker(); // here, current heading; resets the wind estimator
+            setSpeedTrajectoryTracker(+TRAJECTORY_SPIN_RATE);
+            trajectoryRunState = TRAJECTORY_RUN_SPIN_POS;
+        }
+        break;
+    case TRAJECTORY_RUN_SPIN_POS:
+    case TRAJECTORY_RUN_SPIN_NEG:
+        if (!flag || !flying) {
+            endTrajectoryRun(false); // switch off: hold
+        } else if (!isActiveSpinTrajectoryTracker()) {
+            endTrajectoryRun(true);  // stopped elsewhere
+        } else if (trajectoryRunState == TRAJECTORY_RUN_SPIN_POS) {
+            if (getProgressTrajectoryTracker() >= TRAJECTORY_SPIN_REVS * 2.f * M_PIf) {
+                setSpeedTrajectoryTracker(-TRAJECTORY_SPIN_RATE);
+                trajectoryRunState = TRAJECTORY_RUN_SPIN_NEG;
+            }
+        } else if (getProgressTrajectoryTracker() <= 0.f) {
+            endTrajectoryRun(true);  // back at the start heading: done
+        }
+        break;
+    }
+    flagPrev = flag;
+}
+#endif
 
 positionRuntime_t posRuntime;
 void initPositionRuntime(void) {
@@ -522,6 +638,11 @@ void updatePosCtl(timeUs_t current) {
     static bool manual_takeover = false;
 
     updateWaypointMode();
+    bool autoMode = FLIGHT_MODE(WAYPOINT_MODE);
+#ifdef USE_TRAJECTORY_TRACKER
+    updateTrajectoryMode(current);
+    autoMode |= trajectoryRunActive();
+#endif
 
     if (manual_takeover && (posSpNed.valid || waypointRunActive)) {
         // no more manual control because new setpoint received
@@ -529,8 +650,8 @@ void updatePosCtl(timeUs_t current) {
         manual_takeover = false;
         setSticksReference();
     } else if (!manual_takeover && ARMING_FLAG(ARMED) && posRuntime.stick_takeover
-            && !FLIGHT_MODE(WAYPOINT_MODE) && haveSticksMoved()) {
-        // stick takeover is never allowed in waypoint mode
+            && !autoMode && haveSticksMoved()) {
+        // stick takeover is never allowed in waypoint mode or the trajectory sequence
         manual_takeover = true;
         posSpNed.valid = false;
 #ifdef USE_TRAJECTORY_TRACKER

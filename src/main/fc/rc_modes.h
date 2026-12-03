@@ -86,6 +86,10 @@ typedef enum {
     BOXSTICKCOMMANDDISABLE,
     BOXBEEPERMUTE,
     BOXREADY,
+    // TRAJECTORY_MODE (flight mode flag, set in core.c) is appended here rather than in the flight
+    // mode block above: inserting there would shift every box after it (stored aux settings, blackbox
+    // flightModeFlags bit order, mockup interface). getBoxIdState() reports the flag.
+    BOXTRAJECTORY,
     CHECKBOX_ITEM_COUNT
 } boxId_e;
 

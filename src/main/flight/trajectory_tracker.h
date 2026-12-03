@@ -32,6 +32,7 @@ bool isActiveTrajectoryTracker(void);
 bool isActiveTrajectoryTrackerRecovery(void);
 bool isActiveSpinTrajectoryTracker(void);
 float getSpinRateTrajectoryTracker(void); // rad/s, spin mode yaw rate setpoint
+float getProgressTrajectoryTracker(void); // spin mode: yaw turned since the start, rad (signed)
 void initTrajectoryTracker(bool here);
 void initSpinTrajectoryTracker(void);
 void setSpeedTrajectoryTracker(float speed);

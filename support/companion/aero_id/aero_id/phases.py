@@ -8,7 +8,9 @@ Phases, in the order of a flight of support/simulation/windWaypointCampaign.py:
   launch     armed (after the throw) until the learner query starts probing
   probing    learner query DELAY/ACTIVE (the prober drives the actuators)
   recovery   after the probing until spin mode starts
-  spin       trajectory tracker spin mode (tt_active)
+  spin       trajectory tracker spin mode (tt_active): keyboard 9 or the TRAJECTORY switch sequence. The
+             TRAJECTORY flag is not logged; the sequence starts 0.5 s after the switch, so passing through it
+             (3-way selector OFF / TRAJECTORY / WAYPOINT) shows nowhere
   waypoints  WAYPOINT_MODE (the back and forth plan)
   other      anything after the first spin/waypoints that is none of these (hover in between, after)
 Without a learner query, everything before the spin is 'launch'.

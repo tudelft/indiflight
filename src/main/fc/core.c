@@ -1155,6 +1155,24 @@ void processRxModes(timeUs_t currentTimeUs)
         ENABLE_FLIGHT_MODE(WAYPOINT_MODE);
     }
     waypointRequestedPrev = waypointRequested;
+
+#ifdef USE_TRAJECTORY_TRACKER
+    // TRAJECTORY_MODE (spin sequence, pos_ctl.c updateTrajectoryMode()) also runs on top of
+    // POSITION_MODE, with the same edges as WAYPOINT_MODE: on at the rising edge of the request, off
+    // when the request goes away, and pos_ctl switches it off when the sequence is done, so it stays
+    // off until the switch is cycled. The waypoint switch has precedence. pos_ctl only starts the
+    // sequence once the flag has been on for a while, so passing through this switch position (3-way
+    // selector OFF / TRAJECTORY / WAYPOINT) does nothing.
+    static bool trajectoryRequestedPrev = false;
+    const bool trajectoryRequested = IS_RC_MODE_ACTIVE(BOXTRAJECTORY) && FLIGHT_MODE(POSITION_MODE)
+        && !IS_RC_MODE_ACTIVE(BOXWAYPOINTS);
+    if (!trajectoryRequested) {
+        DISABLE_FLIGHT_MODE(TRAJECTORY_MODE);
+    } else if (!trajectoryRequestedPrev) {
+        ENABLE_FLIGHT_MODE(TRAJECTORY_MODE);
+    }
+    trajectoryRequestedPrev = trajectoryRequested;
+#endif
 #endif
 
     if (!ARMING_FLAG(ARMED)) {

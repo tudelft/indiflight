@@ -108,7 +108,8 @@ static const box_t boxes[CHECKBOX_ITEM_COUNT] = {
     { .boxId = BOXPIDCTL, .boxName = "LEGACY PIDs", .permanentId = 59 },
     { .boxId = BOXNNCTL, .boxName = "NN CONTROL", .permanentId = 60 },
     { .boxId = BOXRESETHOME, .boxName = "RESET HOME", .permanentId = 61 },
-    { .boxId = BOXWAYPOINTS, .boxName = "WAYPOINTS", .permanentId = 62 } // 54 was VELOCITY CONTROL, don't reuse
+    { .boxId = BOXWAYPOINTS, .boxName = "WAYPOINTS", .permanentId = 62 }, // 54 was VELOCITY CONTROL, don't reuse
+    { .boxId = BOXTRAJECTORY, .boxName = "TRAJECTORY", .permanentId = 63 }
 };
 
 // mask of enabled IDs, calculated on startup based on enabled features. boxId_e is used as bit index
@@ -365,6 +366,9 @@ void initActiveBoxIds(void)
     BME(BOXPOSCTL);
     BME(BOXWAYPOINTS);
 #endif
+#ifdef USE_TRAJECTORY_TRACKER
+    BME(BOXTRAJECTORY);
+#endif
 
 #undef BME
     // check that all enabled IDs are in boxes array (check may be skipped when using findBoxById() functions)
@@ -386,6 +390,8 @@ bool getBoxIdState(boxId_e boxid)
 
     if (boxid == BOXARM) {
         return ARMING_FLAG(ARMED);
+    } else if (boxid == BOXTRAJECTORY) {
+        return FLIGHT_MODE(TRAJECTORY_MODE); // flight mode outside the flight mode block, see rc_modes.h
     } else if (boxid <= BOXID_FLIGHTMODE_LAST) {
         return FLIGHT_MODE(1 << boxIdToFlightModeMap[boxid]);
     } else {

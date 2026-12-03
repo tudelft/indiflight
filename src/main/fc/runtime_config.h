@@ -103,6 +103,7 @@ typedef enum {
     LEARNER_MODE     = (1 << 15),
     PID_MODE         = (1 << 16),
     NN_MODE          = (1 << 17),
+    TRAJECTORY_MODE  = (1 << 18), // only active together with POSITION_MODE. Box BOXTRAJECTORY is not in the map below
 } flightModeFlags_e;
 
 extern flightModeFlags_e flightModeFlags;
