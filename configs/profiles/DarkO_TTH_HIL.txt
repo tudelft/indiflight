@@ -51,6 +51,7 @@
 
 ## ----- INDIFLIGHT features
 #define USE_INDI
+#define INDI_IS_TAILSITTER
 #define USE_EKF
 #define USE_LOCAL_POSITION
 #define USE_TRAJECTORY_TRACKER
@@ -92,7 +93,7 @@ set gps_update_rate_hz = 15
 
 # serial ports
 #serial 0 64 115200 57600 0 115200 # RC
-serial 3 2 115200 115200 0 115200 # GPS
+#serial 3 2 115200 115200 0 115200 # GPS
 serial 0 262144 115200 57600 0 115200 # PI (relays the simulated mocap position)
 #serial 0 128 115200 57600 0 2000000 # blackbox to the companion, 2 Mbaud (not in HIL: the Pi relays mocap)
 #serial 4 0 115200 57600 0 115200 # ???
@@ -301,7 +302,7 @@ set indi_manual_use_coordinated_yaw = 1  # ?
 
 # --- indi config ---
 set indi_use_increment = 1
-set indi_use_accel_for_thrust = 1
+set indi_use_accel_for_thrust = 0
 set indi_use_rpm_dot_feedback = 0  # todo: check if make sense to enable
 set indi_act_num = 4
 set indi_sync_lowpass_hz = 3       # no higher!

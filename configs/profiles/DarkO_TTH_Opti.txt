@@ -40,6 +40,7 @@
 
 ## ----- INDIFLIGHT features
 #define USE_INDI
+#define INDI_IS_TAILSITTER
 #define USE_EKF
 #define USE_LOCAL_POSITION
 #define USE_TRAJECTORY_TRACKER
@@ -278,7 +279,7 @@ set indi_manual_use_coordinated_yaw = 1  # ?
 
 # --- indi config ---
 set indi_use_increment = 1
-set indi_use_accel_for_thrust = 1
+set indi_use_accel_for_thrust = 0
 set indi_use_rpm_dot_feedback = 0  # todo: check if make sense to enable
 set indi_act_num = 4
 set indi_sync_lowpass_hz = 3       # no higher!
@@ -414,33 +415,34 @@ positionprofile 0
 set position_horizontal_p = 25
 set position_horizontal_i = 5
 set position_horizontal_d = 22
-set position_vertical_p = 10
+set position_vertical_p = 50   # was 10; 50/50 (and the limits below) from the 12 m waypoint SIL sweep, 2026-12-04
 set position_vertical_i = 5
-set position_vertical_d = 15
+set position_vertical_d = 50
 
 # max velocities in cm/s and cm/s^2
-set position_max_horizontal_speed = 1500
-set position_max_horizontal_accel = 800
+set position_max_horizontal_speed = 3500
+set position_max_horizontal_accel = 600   # was 1200: less pitch on the fast legs, less wing lift ballooning
 set position_max_horizontal_iterm = 1000   # cm/s, limit of the integrated velocity error (times s)
 set position_max_vertical_iterm = 500   # cm/s. Was needed while the integral was in the tilted body frame (horizontal error leaked into z)
 set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (with position_integral_frame = NED_HEADING)
 set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY   # BODY: integral in the tilted hover frame, as before 2026-12. NED: in NED, NED_HEADING: plus heading frame (position_horizontal_body_i); kept through the trajectory tracker. Off with DF
-set position_waypoint_plan = 0   # 0: waypoint plan as before, 1: longer legs (-5,-5 to +5,+5), fast legs at 5 m/s (pos_ctl.c)
+set position_waypoint_plan = 0   # 0: legs (-4.5,-4.5 to +4,+4), 12 m, fast legs at 10 m/s; 1: longer legs (-5,-5 to +5,+5), fast legs at 5 m/s (pos_ctl.c)
 set position_velocity_ramp = 0   # cm/s/s rate limit of the velocity setpoint, 0 = off (slowing down is not limited)
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
-set position_max_downwards_accel = 300
+set position_max_downwards_accel = 1000   # was 600: thrust must be able to cancel the wing lift
 
 # max tilt, yaw gain * 10, thrust config
 set position_max_tilt = 45
-set position_yaw_p = 50
+set position_yaw_p = 20   # note: posRuntime.yaw_p is not used by the controller (2026-12-04)
 set position_use_thrust_attenuation = 1
 set position_attitude_mapping = NDI    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
 set position_df_phi = 0,0,0,0,0,0,0,0,0   # DF aero model per mass, 1/m * 1e4, 3x3 row major. 0: no model, the incremental term carries the aero forces
 set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
 set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
+set position_stick_takeover = 0   # 1: stick movement takes over in position mode (velocity up to position_max_horizontal_speed)
 
 
 positionprofile 2
@@ -462,7 +464,7 @@ positionprofile 2
 # set position_yaw_p = 44
 
 # max velocities in cm/s and cm/s^2
-set position_max_horizontal_speed = 1500
+set position_max_horizontal_speed = 3500
 set position_max_horizontal_accel = 800
 set position_max_horizontal_iterm = 1000
 set position_max_vertical_iterm = 500
@@ -484,6 +486,7 @@ set position_attitude_mapping = NDI    # NDI: multirotor, INDI: incremental (unt
 set position_df_phi = 0,0,0,0,0,0,0,0,0   # DF aero model per mass, 1/m * 1e4, 3x3 row major. 0: no model, the incremental term carries the aero forces
 set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
 set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
+set position_stick_takeover = 0   # 1: stick movement takes over in position mode (velocity up to position_max_horizontal_speed)
 
 
 ## ----- SET DEFAULT PROFILES
