@@ -135,21 +135,21 @@ static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = {
     // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
 
     { .location = { .V = { .X = +0.0f,  .Y = +0.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf },
-    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
-    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
-    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
-    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
-    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
-    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
-    { .location = { .V = { .X = +3.0f,  .Y = +3.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
-    { .location = { .V = { .X = -3.5f,  .Y = -3.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf }
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = +4.0f,  .Y = +4.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = +4.0f,  .Y = +4.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = +4.0f,  .Y = +4.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 0.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = +4.0f,  .Y = +4.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = +4.0f,  .Y = +4.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.33f*0.5f*M_PIf },
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = +4.0f,  .Y = +4.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 1.67f*0.5f*M_PIf },
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = +4.0f,  .Y = +4.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf + 2.00f*0.5f*M_PIf },
+    { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf }
 
 };
 
@@ -838,12 +838,12 @@ void posGetVelSpNedFromPosSp(void) {
 
     posSpNed.vel.V.Z = constrainf(posSpNed.vel.V.Z, -posRuntime.vert_max_v_up, posRuntime.vert_max_v_down);
 
+    // the waypoint limit is a ground speed: it limits only the horizontal setpoint. Scaling the
+    // whole vector let a large horizontal error squash the altitude correction (the craft
+    // ballooned away on the wing's lift); the vertical setpoint is limited above
     const float waypointVelocityLimit = activeWaypointVelocityLimit();
     if (waypointVelocityLimit > 0.f) {
-        const float velocityLength = VEC3_LENGTH(posSpNed.vel);
-        if (velocityLength > waypointVelocityLimit) {
-            VEC3_SCALAR_MULT(posSpNed.vel, waypointVelocityLimit / velocityLength);
-        }
+        VEC3_CONSTRAIN_XY_LENGTH(posSpNed.vel, waypointVelocityLimit);
     }
 }
 
