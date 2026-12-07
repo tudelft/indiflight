@@ -525,8 +525,8 @@ set learner_null_ramp_amplitude = 0      # %
 set learner_null_hardcoded = 0         # 1: always the pairs 1+4, 2+5, 3+6 (6 motors only, modular_drone2)
 set learner_simple_motor_model = 0
 set learner_rls_lambda = 1000000       # * 1e-6, 1000000: no forgetting. 0: bandwidth equation (~0.995)
-set learner_hardcode_max_rpm = 0
-set learner_hardcode_linear_forces = 0
+set learner_hardcode_max_rpm = 0       # 0: OFF, >0 : the hardcoded rpm value
+set learner_hardcode_linear_forces = 0 # 0: OFF, 1: ON (uses hardcode_g1_fx, fy fz)
 
 # excitation
 set prober_type = ORTHO
