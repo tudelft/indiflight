@@ -1453,6 +1453,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_LEARNER_NULL_GAP_MS,       VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1000 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullGapMs) },
     { PARAM_NAME_LEARNER_NULL_STEP_AMPLITUDE, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullStepAmp) },
     { PARAM_NAME_LEARNER_NULL_RAMP_AMPLITUDE, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullRampAmp) },
+    { PARAM_NAME_LEARNER_NULL_HARDCODED,    VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullHardcoded) },
     { PARAM_NAME_LEARNER_IMU_LOWPASS_HZ,    VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, imuFiltHz) },
     { PARAM_NAME_LEARNER_FX_LOWPASS_HZ,     VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, fxFiltHz) },
     { PARAM_NAME_LEARNER_MOTOR_LOWPASS_HZ,  VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, motorFiltHz) },

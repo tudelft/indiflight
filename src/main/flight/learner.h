@@ -79,8 +79,8 @@ typedef struct learnerConfig_s {
     int16_t hardcodeG1Fy;       // used if hardcodeLinearForces. same units as indi_act_g1_fy, 0 is a valid value
     uint8_t fxIncremental;      // multirotor only. 1: identify effectiveness from increments (modular_drone), 0: global model (tailsitter branch)
     // nullspace excitation after the prober (5+ motors): up to n - 3 non-negative vectors in the
-    // nullspace of the learned rotational effectiveness (LP, see learner.c), fallback for 6
-    // motors: opposite pairs 1+4, 2+5, 3+6
+    // nullspace of the learned rotational effectiveness (see learner.c), fallback for 6
+    // motors: opposite pairs 1+4, 2+5, 3+6 (modular_drone2)
     uint8_t nullEnable;         // 1: run it
     uint8_t nullControl;        // learner_control_t, controller during the nullspace excitation
     uint16_t nullStepMs;        // ms, step duration per vector
@@ -88,6 +88,7 @@ typedef struct learnerConfig_s {
     uint16_t nullGapMs;         // ms, pause after each vector
     uint8_t nullStepAmp;        // %, step amplitude (command of the largest motor of the vector)
     uint8_t nullRampAmp;        // %, ramp start amplitude
+    uint8_t nullHardcoded;      // 1: always the pairs 1+4, 2+5, 3+6 (6 motors only), not the learned vectors
 } learnerConfig_t;
 
 PG_DECLARE(learnerConfig_t, learnerConfig);

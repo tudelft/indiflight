@@ -74,7 +74,7 @@ learning_query_state_t learningQueryState = LEARNING_QUERY_IDLE;
 #define LEARNER_DEFAULT(multirotor, tailsitter) (multirotor)
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 9);
+PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 10);
 PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig, 
     .modeProbing = (uint8_t) (LEARN_PROBING_AFTER_CATAPULT | LEARN_PROBING_AFTER_THROW),
     // in-flight learning (LEARN_DURING_FLIGHT) is available, but off by default for all crafts
@@ -119,6 +119,7 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .nullGapMs = 25,
     .nullStepAmp = 35,
     .nullRampAmp = 0,
+    .nullHardcoded = false,
 );
 
 // extern
@@ -1614,6 +1615,8 @@ void testLearner(void) {
 // 6 motors and no usable estimate (fx not learned while probing, Br rank
 // deficient, no non-negative vector), the hardcoded pairs 1+4, 2+5, 3+6
 // (testRotNull) are used, with other motor counts the excitation is skipped.
+// learner_null_hardcoded = 1 always uses the pairs (modular_drone2
+// behaviour), with other motor counts the excitation is skipped.
 // Quadrotors (d = 1, the hover direction only) are not excited.
 //
 // The pulse of a vector ends early when the gyro leaves a band around the
@@ -1653,6 +1656,7 @@ typedef enum {
     NULL_EXC_VECS_NO_NULLSPACE,     // the learned Br is not full rank (fx not learned?)
     NULL_EXC_VECS_OTHER_MOTORS,     // learner_act_mask selects other motors than prober_act_mask
     NULL_EXC_VECS_NOT_HOVERABLE,    // no non-negative vector in the learned nullspace
+    NULL_EXC_VECS_HARDCODED,        // learner_null_hardcoded: not computed
 } nullExcVecsStatus_t;
 int learnerNullExcVecsStatus = NULL_EXC_VECS_NO_NULLSPACE;
 
@@ -2273,7 +2277,9 @@ static NOINLINE bool initNullExcitationVectors(void) {
 
     // rows of rotNull/rotRange are the learner motors (learner_act_mask),
     // packed. They must be the excited motors (prober_act_mask).
-    if ((learnRun.numMotors == n) && calculateRotNullspace() && (sizeRotNull == n - 3)) {
+    if (learnerConfig()->nullHardcoded) {
+        learnerNullExcVecsStatus = NULL_EXC_VECS_HARDCODED;
+    } else if ((learnRun.numMotors == n) && calculateRotNullspace() && (sizeRotNull == n - 3)) {
         float Q[NULL_EXC_MAX_MOTORS * NULL_EXC_MAX_MOTORS]; // rows in the order of nullExc.act
         int row = 0;
         bool sameMotors = true;

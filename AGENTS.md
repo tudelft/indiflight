@@ -291,7 +291,8 @@ its own task (`updateThrowFallStateMachine()`, `flight/throw.c`).
   swap sweeps. The enumeration is faster up to ~10 motors, the LP beyond. Needs
   `learner_act_mask` to select the same motors and fx learned while probing;
   otherwise (status in `learnerNullExcVecsStatus`) 6 motors use the hardcoded
-  pairs 1+4, 2+5, 3+6 and other counts skip the excitation. The vectors are in
+  pairs 1+4, 2+5, 3+6 and other counts skip the excitation. `learner_null_hardcoded = 1`
+  always uses the pairs (modular_drone2 behaviour). The vectors are in
   thrust `u`; the amplitude is the command `d` of the largest motor, the others
   are mapped through `indiOutputCurve`/`indiLinearization`.
 - **`RATE` control** (default for the nullspace excitation): INDI runs on top
