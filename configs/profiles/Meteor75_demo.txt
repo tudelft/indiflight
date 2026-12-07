@@ -109,7 +109,7 @@ set small_angle = 45   # angle at which to deny arming
 # scheduling
 set pid_process_denom = 5       # relative to imu (this is 640Hz)
 set ahrs_process_denom = 10     # relative to imu (320Hz)
-set nn_rate_denom = 2           # relative to pid (320Hz)
+# set nn_rate_denom = 2           # relative to pid (320Hz), not available when USE_NN_CONTROL is commented
 set blackbox_sample_rate = 1/1  # relative to pid (640Hz)
 
 # ekf (these are the defaults)
@@ -154,7 +154,7 @@ set simplified_dterm_filter = OFF
 
 rateprofile 0
 
-set rateprofile_name = velocidrone
+set rateprofile_name = velocid
 set thr_mid = 50
 set thr_expo = 0
 set rates_type = ACTUAL
