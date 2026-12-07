@@ -151,6 +151,7 @@ extern rls_t imuRls;
 //extern rls_parallel_t fxRateDotRls;
 extern rls_t fxRls[6];
 extern fp_quaternion_t hoverAttitude;
+extern fp_quaternion_t hoverAttitudeEstimate;
 
 
 // --- states and functions

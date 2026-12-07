@@ -131,7 +131,8 @@ rls_t imuRls;
 //rls_parallel_t fxSpfRls;
 //rls_parallel_t fxRateDotRls;
 rls_t fxRls[6];
-fp_quaternion_t hoverAttitude = {.w=1.f, .x=0.f, .y=0.f, .z=0.f};
+fp_quaternion_t hoverAttitude = {.w=1.f, .x=0.f, .y=0.f, .z=0.f}; // applied (learner_apply_hover_rotation)
+fp_quaternion_t hoverAttitudeEstimate = {.w=1.f, .x=0.f, .y=0.f, .z=0.f}; // always estimated and logged
 learnerTimings_t learnerTimings = {0};
 
 static biquadFilter_t imuRateFilter[3];
@@ -742,8 +743,9 @@ static NOINLINE bool calculateHoverAttitude(void) {
     // 9. compute tilt quaternion
     fp_vector_t up   = { .V.X = 0.f, .V.Y = 0.f, .V.Z = -1.f };
     fp_vector_t orth = { .V.X = 1.f, .V.Y = 0.f, .V.Z = 0.f };
+    quaternion_of_two_vectors(&hoverAttitudeEstimate, &up, &hoverThrust, &orth);
     if (learnerConfig()->applyHoverRotation)
-        quaternion_of_two_vectors(&hoverAttitude, &up, &hoverThrust, &orth);
+        hoverAttitude = hoverAttitudeEstimate;
     //if (hoverAttitude.w != hoverAttitude.w)
     //    __asm("BKPT #1\n");
 
@@ -2486,6 +2488,7 @@ static void learnerResetFrames(void) {
     hoverAttitude.x = 0.;
     hoverAttitude.y = 0.;
     hoverAttitude.z = 0.;
+    hoverAttitudeEstimate = hoverAttitude;
 }
 
 void runLearningQueryStateMachine(timeUs_t current) {

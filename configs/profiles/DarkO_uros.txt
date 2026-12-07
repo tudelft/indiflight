@@ -440,11 +440,11 @@ set learner_init_from_profile_fx = 0
 set learner_init_from_profile_act = 0
 set learner_act_mask = 15
 set learner_fx_incremental = 1           # identify from increments (modular_drone)
-set learner_null_enable = 0              # nullspace excitation after the prober, 6 motors only (pairs 1+4, 2+5, 3+6)
+set learner_null_enable = 0              # nullspace excitation after the prober, 5-8 motors (vectors from the learned effectiveness; learner_act_mask must equal prober_act_mask)
 set learner_null_control = RATE         # OFF, FULL or RATE, as learner_prober_control
 set learner_null_step_ms = 75
 set learner_null_ramp_ms = 0
-set learner_null_gap_ms = 25             # pause after each pair
+set learner_null_gap_ms = 25             # pause after each vector
 set learner_null_step_amplitude = 35     # %
 set learner_null_ramp_amplitude = 0      # %
 set learner_simple_motor_model = 1
@@ -483,7 +483,7 @@ set learner_randomize_misalignment = 0
 
 set learner_apply_indi_profile = 1
 set learner_apply_position_profile = 1
-set learner_apply_hover_rotation = 0
+set learner_apply_hover_rotation = 0   # 0: hover rotation only estimated and logged (hoverAttitude), 1: also applied
 
 
 ## ----- ONSCREEN DISPLAY

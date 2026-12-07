@@ -305,6 +305,13 @@ its own task (`updateThrowFallStateMachine()`, `flight/throw.c`).
   flight; undone on LEARNER_MODE off or when the catapult sequence restarts
   (`catapultState` back to `IDLE`/`WAITING_FOR_ARM`). Skipped if the configured
   board alignment is not 0 0 0.
+- **Hover rotation**: while `learner_mode_hover` learns (2: during probing,
+  including the nullspace excitation), `calculateHoverAttitude()` runs every
+  learner loop (QR of Br plus power iterations) and writes
+  `hoverAttitudeEstimate`, which the blackbox logs as `hoverAttitude`. It is
+  copied to the applied `hoverAttitude` (AHRS `qHover`, INDI and learner frame
+  rotations) only with `learner_apply_hover_rotation = 1`. Both reset to
+  identity on LEARNER_MODE off.
 - **Prober** (`flight/learning_prober.c`): `initProber()` at launch, excitation at
   most `PROBER_SAFETY_TIME_MAX` (1 s) plus the pre/post delays.
 - **Learned profiles**: with `learner_apply_indi_profile`, the learned INDI

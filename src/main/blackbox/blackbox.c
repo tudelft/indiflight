@@ -2236,10 +2236,11 @@ static void loadMainState(timeUs_t currentTimeUs)
     for (int loop = 0; loop < LEARNER_LOOP_COUNT; loop++)
         blackboxCurrent->learnerGains[loop] = lrintf(10.f * learnRun.gains[loop]);
 
-    blackboxCurrent->hoverAttitude[0] = lrintf(hoverAttitude.w * UNIT_FLOAT_TO_SIGNED16VB);
-    blackboxCurrent->hoverAttitude[1] = lrintf(hoverAttitude.x * UNIT_FLOAT_TO_SIGNED16VB);
-    blackboxCurrent->hoverAttitude[2] = lrintf(hoverAttitude.y * UNIT_FLOAT_TO_SIGNED16VB);
-    blackboxCurrent->hoverAttitude[3] = lrintf(hoverAttitude.z * UNIT_FLOAT_TO_SIGNED16VB); // FRD and not FLU
+    // the estimate; applied only if learner_apply_hover_rotation (header)
+    blackboxCurrent->hoverAttitude[0] = lrintf(hoverAttitudeEstimate.w * UNIT_FLOAT_TO_SIGNED16VB);
+    blackboxCurrent->hoverAttitude[1] = lrintf(hoverAttitudeEstimate.x * UNIT_FLOAT_TO_SIGNED16VB);
+    blackboxCurrent->hoverAttitude[2] = lrintf(hoverAttitudeEstimate.y * UNIT_FLOAT_TO_SIGNED16VB);
+    blackboxCurrent->hoverAttitude[3] = lrintf(hoverAttitudeEstimate.z * UNIT_FLOAT_TO_SIGNED16VB); // FRD and not FLU
 
     blackboxCurrent->learnerTimings[0] = learnerTimings.filters;
     blackboxCurrent->learnerTimings[1] = learnerTimings.imu;
