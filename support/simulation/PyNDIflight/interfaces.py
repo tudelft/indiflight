@@ -144,10 +144,15 @@ class Mocap:
 #%% software in the loop interface
 
 class IndiflightSITLWrapper():
-    def __init__(self, uav, imu, libfile, Nr=4, Ns=0):
+    def __init__(self, uav, imu, libfile, Nr=4, Ns=0, escIdle=0.):
+        # escIdle: DShot idle of the real ESC path, as a fraction of full
+        # throttle (dshot_idle_value / 10000). The firmware sends
+        # motor_normalized d as idle + (1 - idle) * d while armed
+        # (core.c scaleRangef to motorOutputLow), MOCKUP returns d itself.
         from indiflight_mockup_interface import IndiflightSITLMockup
         self.uav = uav
         self.imu = imu
+        self.escIdle = escIdle
         self.mockup = IndiflightSITLMockup(libfile, Nr=Nr, Ns=Ns)
 
     def sendImuAndMotor(self):
@@ -162,6 +167,8 @@ class IndiflightSITLWrapper():
         motor_normalized = self.mockup.getMotorCommands()
         nr = min(len(motor_normalized), self.uav.Nr)
         self.uav.r_u[:nr] = motor_normalized
+        if self.escIdle > 0. and (self.mockup.armingFlags.value & 1):
+            self.uav.r_u[:nr] = self.escIdle + (1. - self.escIdle) * self.uav.r_u[:nr]
         self.uav.r_u = np.clip(self.uav.r_u, 0., 1.)
 
         servo_normalized = self.mockup.getServoCommands()

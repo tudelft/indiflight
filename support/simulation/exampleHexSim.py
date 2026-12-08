@@ -176,7 +176,7 @@ if __name__=="__main__":
 
     mocap = Mocap(mc, args.mocap_host, args.mocap_port) if args.mocap else None
     hil = IndiflightHIL(mc, imu, device=args.hil, baud=args.hil_baud) if args.hil else None
-    sil = IndiflightSITLWrapper(mc, imu, args.sil, Nr=mc.Nr, Ns=0) if args.sil else None
+    sil = IndiflightSITLWrapper(mc, imu, args.sil, Nr=mc.Nr, Ns=0, escIdle=0.055) if args.sil else None
 
 
     #%% indiflight configuration, if software in the loop
