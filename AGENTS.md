@@ -286,7 +286,11 @@ its own task (`updateThrowFallStateMachine()`, `flight/throw.c`).
   follow from 4 of the C(n, 3) precomputed 3x3 minors of the row-space basis
   Q1, always 3 x 4), then picked greedily (pivoted Cholesky on the edges'
   Gram matrix, edges stored sparse) and improved by best-gain swaps (inverse
-  Gram matrix of the picked set). `LEARNER_NULL_EXC_LP`: LP vertices of
+  Gram matrix of the picked set). With 6 motors (at most 6 edges) all
+  triplets are tried instead, which is exact. The determinant is of the
+  edges at unit length (`learner_null_select_max_elem = 0`, angles only) or
+  scaled to max element 1 (`= 1`, as applied; also rewards total thrust).
+  `LEARNER_NULL_EXC_LP`: LP vertices of
   `{Q1^T x = 0, 1^T x = 1, x >= 0}` (`nullLp*`, 4-row simplex), greedy plus
   swap sweeps. The enumeration is faster up to ~10 motors, the LP beyond. Needs
   `learner_act_mask` to select the same motors and fx learned while probing;

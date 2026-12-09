@@ -2959,6 +2959,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_STEP_AMPLITUDE, "%d",  learnerConfig()->nullStepAmp);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_RAMP_AMPLITUDE, "%d",  learnerConfig()->nullRampAmp);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_HARDCODED, "%d",  learnerConfig()->nullHardcoded);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_SELECT_MAX_ELEM, "%d",  learnerConfig()->nullSelectMaxElem);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_TYPE, "%d",  proberConfig()->type);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_ACT_MASK, "%d",  proberConfig()->actMask);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_PRE_DELAY_MS, "%d",  proberConfig()->preDelayMs);

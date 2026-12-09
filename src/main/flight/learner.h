@@ -89,6 +89,8 @@ typedef struct learnerConfig_s {
     uint8_t nullStepAmp;        // %, step amplitude (command of the largest motor of the vector)
     uint8_t nullRampAmp;        // %, ramp start amplitude
     uint8_t nullHardcoded;      // 1: always the pairs 1+4, 2+5, 3+6 (6 motors only), not the learned vectors
+    uint8_t nullSelectMaxElem;  // selection of the learned vectors, largest Gram determinant of the vectors
+                                // 0: at unit length (angles only), 1: at max element 1 (as applied, also rewards thrust)
 } learnerConfig_t;
 
 PG_DECLARE(learnerConfig_t, learnerConfig);

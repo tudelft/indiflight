@@ -74,7 +74,7 @@ learning_query_state_t learningQueryState = LEARNING_QUERY_IDLE;
 #define LEARNER_DEFAULT(multirotor, tailsitter) (multirotor)
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 10);
+PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 11);
 PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig, 
     .modeProbing = (uint8_t) (LEARN_PROBING_AFTER_CATAPULT | LEARN_PROBING_AFTER_THROW),
     // in-flight learning (LEARN_DURING_FLIGHT) is available, but off by default for all crafts
@@ -112,7 +112,7 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .hardcodeG1Fx = 0,
     .hardcodeG1Fy = 0,
     .fxIncremental = LEARNER_DEFAULT(true, false),
-    .nullEnable = LEARNER_DEFAULT(true, false), // only runs with exactly 6 motors
+    .nullEnable = LEARNER_DEFAULT(true, false), // only runs with 5 to LEARNING_MAX_ACT motors
     .nullControl = LEARNER_CONTROL_RATE,
     .nullStepMs = 75,
     .nullRampMs = 0,
@@ -120,6 +120,7 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .nullStepAmp = 35,
     .nullRampAmp = 0,
     .nullHardcoded = false,
+    .nullSelectMaxElem = false,
 );
 
 // extern
@@ -1603,12 +1604,17 @@ void testLearner(void) {
 //    rows. LPs  max +-q^T x  over P (small dense simplex, nullLp*, 4 x (n + 4)
 //    tableau, warm-started) find the edges furthest along directions q in Nr
 //    orthogonal to the vectors picked so far, so not all edges are listed.
-// Both pick d edges greedily: the first furthest from the uniform thrust
-// direction, then each furthest from the span of the previous ones. Then
-// each vector is swapped for the edge furthest from the span of the others,
-// if that is further. This approximates the best conditioned (largest Gram
-// determinant) selection. Cost for 6 motors: about 1 us; the enumeration
-// is faster than the LP up to 8 motors.
+// The goal is the d edges with the largest Gram determinant, of the edges at
+// unit length (learner_null_select_max_elem = 0, angles only: the best
+// conditioned set), or scaled to max element 1 (= 1, as they are applied, so
+// vectors with more total thrust are preferred). With the enumeration and 6 motors (d = 3, at most
+// 6 edges) all triplets are tried, so the selection is exact. Otherwise d
+// edges are picked greedily, the first furthest from the uniform thrust
+// direction, then each furthest from the span of the previous ones, and then
+// improved by swaps (enumeration: the swap that increases the determinant
+// most; LP: each vector for the edge furthest from the span of the others).
+// Cost for 6 motors: about 1 us; the enumeration is faster than the LP up to
+// about 10 motors.
 //
 // The vectors are computed when the excitation starts (calculateRotNullspace,
 // needs learner_act_mask to select the same motors as prober_act_mask). With
@@ -1707,6 +1713,16 @@ static void nullScaleVectors(int n, float V[][NULL_EXC_MAX_MOTORS], int numVecs)
 }
 
 #ifdef LEARNER_NULL_EXC_LP
+
+// scale of the unit vector x: 1, or with maxElem 1 / max element
+static float nullMaxElemScale(const float *x, int n, bool maxElem) {
+    if (!maxElem)
+        return 1.f;
+    float maxX = 0.f;
+    for (int j = 0; j < n; j++)
+        maxX = MAX(maxX, x[j]);
+    return 1.f / MAX(maxX, 1e-3f);
+}
 
 // remove the components along the k orthonormal vectors W from v (length n),
 // returns the norm of the rest
@@ -1853,8 +1869,10 @@ static void nullLpVertex(const nullLp_t *lp, float *x) {
 // the first 3 columns span the row space of Br, the last n - 3 the
 // nullspace). Writes up to n - 3 vectors to V, scaled to max element 1, and
 // returns how many (0 if the nullspace has no non-negative vector, i.e. the
-// craft cannot hover). See the explanation above.
-static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][NULL_EXC_MAX_MOTORS]) {
+// craft cannot hover). See the explanation above. Distances are of the unit
+// vectors, or with maxElem of the vectors scaled to max element 1 (as they are
+// applied); the relative distance must still be NULL_EXC_MIN_DIST.
+static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][NULL_EXC_MAX_MOTORS], bool maxElem) {
     const int d = n - 3;
     const float *N = &Q[3*n];
 
@@ -1896,7 +1914,7 @@ static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][
             k = 0;
         }
 
-        float bestDist = NULL_EXC_MIN_DIST;
+        float bestDist = 0.f;
         float best[NULL_EXC_MAX_MOTORS];
         bool found = false;
         for (int i = 0; i < 2*numDirs; i++) {
@@ -1917,8 +1935,9 @@ static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][
             float rest[NULL_EXC_MAX_MOTORS];
             memcpy(rest, x, sizeof(rest));
             const float dist = nullOrthogonalize(rest, W, k, n);
-            if (dist > bestDist) {
-                bestDist = dist;
+            const float scaledDist = nullMaxElemScale(x, n, maxElem) * dist;
+            if ((dist > NULL_EXC_MIN_DIST) && (scaledDist > bestDist)) {
+                bestDist = scaledDist;
                 memcpy(best, x, sizeof(best));
                 found = true;
             }
@@ -1963,7 +1982,7 @@ static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][
 
             float rest[NULL_EXC_MAX_MOTORS];
             memcpy(rest, V[i], sizeof(rest));
-            float bestDist = nullOrthogonalize(rest, W, k, n) + 1e-4f;
+            float bestDist = nullMaxElemScale(V[i], n, maxElem) * nullOrthogonalize(rest, W, k, n) + 1e-4f;
             for (int sign = -1; sign <= 1; sign += 2) {
                 float c[NULL_EXC_MAX_MOTORS];
                 for (int j = 0; j < n; j++)
@@ -1979,7 +1998,7 @@ static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][
                 for (int j = 0; j < n; j++)
                     x[j] /= sqrtf(x2);
                 memcpy(rest, x, sizeof(rest));
-                const float dist = nullOrthogonalize(rest, W, k, n);
+                const float dist = nullMaxElemScale(x, n, maxElem) * nullOrthogonalize(rest, W, k, n);
                 if (dist > bestDist) {
                     bestDist = dist;
                     memcpy(V[i], x, sizeof(x));
@@ -2134,15 +2153,17 @@ static bool nullInvertSpd(float *A, float *Ainv, int d) {
 // i.e. the craft cannot hover).
 //
 // All edges are enumerated (pool of P unit edges with 4 nonzeros each, so a
-// dot product costs ~8 flops). Then d are picked greedily, the first furthest
-// from the uniform thrust direction, then each furthest from the span of the
-// previous ones: pivoted Cholesky of the pool's Gram matrix, one column of
-// dot products per pick (P * (8 + 2 k) flops). Then the best swaps: with
-// H = inverse Gram matrix of the picked set S, c = H g (g: dot products of
-// edge e with S) and r = 1 - g^T c (squared distance of e from span S),
-// replacing pick i by e multiplies the Gram determinant by r H_ii + c_i^2.
-// The best (i, e) is applied while it improves (P * d^2 flops per swap).
-static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][NULL_EXC_MAX_MOTORS]) {
+// dot product costs ~8 flops). The Gram matrix is of the edges scaled by s[e]:
+// 1 (unit length), or 1 / max element with maxElem (as the vectors are
+// applied). Then d are picked greedily, the first furthest from the uniform
+// thrust direction, then each furthest from the span of the previous ones:
+// pivoted Cholesky of the pool's Gram matrix, one column of dot products per
+// pick (P * (8 + 2 k) flops). Then the best swaps: with H = inverse Gram
+// matrix of the picked set S, c = H g (g: dot products of edge e with S) and
+// r = |e|^2 - g^T c (squared distance of e from span S), replacing pick i by
+// e multiplies the Gram determinant by r H_ii + c_i^2. The best (i, e) is
+// applied while it improves (P * d^2 flops per swap).
+static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][NULL_EXC_MAX_MOTORS], bool maxElem) {
     const int d = n - 3;
     if ((d < 1) || (d > NULL_EXC_MAX_VECS))
         return 0;
@@ -2152,92 +2173,132 @@ static NOINLINE int nullspaceExcitationVectors(int n, const float *Q, float V[][
     if (P == 0)
         return 0;
 
-    // greedy: pivoted Cholesky. r[e]: squared distance of edge e from the
-    // span of the picked ones, L[k][e]: the Cholesky factor
-    float r[NULL_EXC_MAX_POOL];
-    float L[NULL_EXC_MAX_VECS][NULL_EXC_MAX_POOL];
+    float s[NULL_EXC_MAX_POOL]; // scale of the unit edges in the Gram matrix
+    for (int e = 0; e < P; e++) {
+        float maxX = 0.f;
+        for (int i = 0; i < 4; i++)
+            maxX = MAX(maxX, pool[e].x[i]);
+        s[e] = maxElem ? 1.f / maxX : 1.f; // maxX >= 1/2: 4 nonzeros, unit length
+    }
+#define NULL_GRAM(e, f) (s[e] * s[f] * nullEdgeDot(&pool[e], &pool[f]))
+
     int S[NULL_EXC_MAX_VECS];
-
-    int first = 0;
-    float w[NULL_EXC_MAX_MOTORS];
-    if (nullUniformDirection(n, &Q[3*n], w)) {
-        float best = -1.f;
-        for (int e = 0; e < P; e++) {
-            float dot = 0.f;
-            for (int i = 0; i < 4; i++)
-                dot += pool[e].x[i] * w[pool[e].F[i]];
-            if (1.f - dot*dot > best) {
-                best = 1.f - dot*dot;
-                first = e;
-            }
-        }
-    }
-    for (int e = 0; e < P; e++)
-        r[e] = 1.f;
-
     int numVecs = 0;
-    int p = first;
-    while (true) {
-        const float invSqrt = 1.f / sqrtf(r[p]);
-        for (int e = 0; e < P; e++) {
-            float l = nullEdgeDot(&pool[e], &pool[p]);
-            for (int j = 0; j < numVecs; j++)
-                l -= L[j][e] * L[j][p];
-            l *= invSqrt;
-            L[numVecs][e] = l;
-            r[e] -= l * l;
-        }
-        S[numVecs++] = p;
-        if (numVecs == d)
-            break;
-        p = -1;
-        float best = sq(NULL_EXC_MIN_DIST);
-        for (int e = 0; e < P; e++) {
-            if (r[e] > best) {
-                best = r[e];
-                p = e;
-            }
-        }
-        if (p < 0)
-            break; // C has fewer dimensions than Nr
-    }
 
-    // refinement: best swaps
-    for (int swap = 0; (swap < NULL_EXC_MAX_SWAPS) && (numVecs == d) && (d > 1); swap++) {
-        float G[NULL_EXC_MAX_VECS * NULL_EXC_MAX_VECS], H[NULL_EXC_MAX_VECS * NULL_EXC_MAX_VECS];
-        for (int i = 0; i < d; i++)
-            for (int j = 0; j <= i; j++)
-                G[i*d + j] = G[j*d + i] = nullEdgeDot(&pool[S[i]], &pool[S[j]]);
-        if (!nullInvertSpd(G, H, d))
-            break;
-
-        float bestGain = 1.f + 1e-3f;
-        int bestI = -1, bestE = -1;
-        for (int e = 0; e < P; e++) {
-            float g[NULL_EXC_MAX_VECS], c[NULL_EXC_MAX_VECS];
-            for (int i = 0; i < d; i++)
-                g[i] = nullEdgeDot(&pool[e], &pool[S[i]]);
-            float gc = 0.f;
-            for (int i = 0; i < d; i++) {
-                c[i] = 0.f;
-                for (int j = 0; j < d; j++)
-                    c[i] += H[i*d + j] * g[j];
-                gc += g[i] * c[i];
-            }
-            const float re = MAX(1.f - gc, 0.f);
-            for (int i = 0; i < d; i++) {
-                const float gain = re * H[i*d + i] + c[i] * c[i];
-                if (gain > bestGain) {
-                    bestGain = gain;
-                    bestI = i;
-                    bestE = e;
+    // 6 motors (d = 3): the cone's cross-section is a polygon with at most 6
+    // vertices, so all C(P, 3) <= 20 triplets are tried and the largest Gram
+    // determinant is exact (the greedy + swaps below misses it for ~1% of
+    // crafts). Falls through to the greedy if the cone is (nearly) flat.
+    if (d == 3) {
+        float bestDet = 0.f;
+        for (int a = 0; a < P - 2; a++)
+        for (int b = a + 1; b < P - 1; b++) {
+            const float gab = NULL_GRAM(a, b);
+            for (int c = b + 1; c < P; c++) {
+                const float gac = NULL_GRAM(a, c);
+                const float gbc = NULL_GRAM(b, c);
+                const float gaa = sq(s[a]), gbb = sq(s[b]), gcc = sq(s[c]);
+                const float diag = gaa * gbb * gcc;
+                const float det = diag + 2.f*gab*gac*gbc - gaa*gbc*gbc - gbb*gac*gac - gcc*gab*gab;
+                // at unit length at least the greedy's: r >= MIN_DIST^2 for picks 2 and 3
+                if ((det > bestDet) && (det > sq(sq(NULL_EXC_MIN_DIST)) * diag)) {
+                    bestDet = det;
+                    S[0] = a; S[1] = b; S[2] = c;
+                    numVecs = 3;
                 }
             }
         }
-        if (bestI < 0)
-            break;
-        S[bestI] = bestE;
     }
+
+    if (numVecs == 0) {
+        // greedy: pivoted Cholesky. r[e]: squared distance of edge e from the
+        // span of the picked ones, L[k][e]: the Cholesky factor
+        float r[NULL_EXC_MAX_POOL];
+        float L[NULL_EXC_MAX_VECS][NULL_EXC_MAX_POOL];
+
+        int first = 0;
+        float w[NULL_EXC_MAX_MOTORS];
+        if (nullUniformDirection(n, &Q[3*n], w)) {
+            float best = -1.f;
+            for (int e = 0; e < P; e++) {
+                float dot = 0.f;
+                for (int i = 0; i < 4; i++)
+                    dot += pool[e].x[i] * w[pool[e].F[i]];
+                const float dist2 = sq(s[e]) * (1.f - dot*dot);
+                if (dist2 > best) {
+                    best = dist2;
+                    first = e;
+                }
+            }
+        }
+        for (int e = 0; e < P; e++)
+            r[e] = sq(s[e]);
+
+        int p = first;
+        while (true) {
+            const float invSqrt = 1.f / sqrtf(r[p]);
+            for (int e = 0; e < P; e++) {
+                float l = NULL_GRAM(e, p);
+                for (int j = 0; j < numVecs; j++)
+                    l -= L[j][e] * L[j][p];
+                l *= invSqrt;
+                L[numVecs][e] = l;
+                r[e] -= l * l;
+            }
+            S[numVecs++] = p;
+            if (numVecs == d)
+                break;
+            p = -1;
+            float best = 0.f;
+            for (int e = 0; e < P; e++) {
+                // relative distance at least MIN_DIST, then the largest absolute
+                if ((r[e] > best) && (r[e] > sq(NULL_EXC_MIN_DIST * s[e]))) {
+                    best = r[e];
+                    p = e;
+                }
+            }
+            if (p < 0)
+                break; // C has fewer dimensions than Nr
+        }
+
+        // refinement: best swaps
+        for (int swap = 0; (swap < NULL_EXC_MAX_SWAPS) && (numVecs == d) && (d > 1); swap++) {
+            float G[NULL_EXC_MAX_VECS * NULL_EXC_MAX_VECS], H[NULL_EXC_MAX_VECS * NULL_EXC_MAX_VECS];
+            for (int i = 0; i < d; i++)
+                for (int j = 0; j <= i; j++)
+                    G[i*d + j] = G[j*d + i] = NULL_GRAM(S[i], S[j]);
+            if (!nullInvertSpd(G, H, d))
+                break;
+
+            float bestGain = 1.f + 1e-3f;
+            int bestI = -1, bestE = -1;
+            for (int e = 0; e < P; e++) {
+                float g[NULL_EXC_MAX_VECS], c[NULL_EXC_MAX_VECS];
+                for (int i = 0; i < d; i++)
+                    g[i] = NULL_GRAM(e, S[i]);
+                float gc = 0.f;
+                for (int i = 0; i < d; i++) {
+                    c[i] = 0.f;
+                    for (int j = 0; j < d; j++)
+                        c[i] += H[i*d + j] * g[j];
+                    gc += g[i] * c[i];
+                }
+                const float re = MAX(sq(s[e]) - gc, 0.f);
+                for (int i = 0; i < d; i++) {
+                    const float gain = re * H[i*d + i] + c[i] * c[i];
+                    if (gain > bestGain) {
+                        bestGain = gain;
+                        bestI = i;
+                        bestE = e;
+                    }
+                }
+            }
+            if (bestI < 0)
+                break;
+            S[bestI] = bestE;
+        }
+    }
+#undef NULL_GRAM
 
     for (int v = 0; v < numVecs; v++) {
         for (int j = 0; j < n; j++)
@@ -2299,7 +2360,7 @@ static NOINLINE bool initNullExcitationVectors(void) {
             row++;
         }
         if (sameMotors && (row == n)) {
-            learnerNullExcNumVecs = nullspaceExcitationVectors(n, Q, learnerNullExcVecs);
+            learnerNullExcNumVecs = nullspaceExcitationVectors(n, Q, learnerNullExcVecs, learnerConfig()->nullSelectMaxElem);
             learnerNullExcVecsLearned = (learnerNullExcNumVecs > 0);
             learnerNullExcVecsStatus = learnerNullExcVecsLearned ? NULL_EXC_VECS_LEARNED : NULL_EXC_VECS_NOT_HOVERABLE;
         } else {
