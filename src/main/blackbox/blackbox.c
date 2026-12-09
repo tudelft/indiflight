@@ -425,6 +425,24 @@ static const blackboxDeltaFieldDefinition_t blackboxMainFields[] = {
     {"rpmControlRan", 5, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
     {"rpmControlRan", 6, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
     {"rpmControlRan", 7, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+
+    {"rpmSlope", 0, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlope", 1, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlope", 2, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlope", 3, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlope", 4, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlope", 5, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlope", 6, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlope", 7, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+
+    {"rpmSlopeEst", 0, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlopeEst", 1, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlopeEst", 2, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlopeEst", 3, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlopeEst", 4, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlopeEst", 5, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlopeEst", 6, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
+    {"rpmSlopeEst", 7, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(TAG8_8SVB), CONDITION(INDI)},
 #endif
 
 #ifdef USE_PITOT
@@ -819,6 +837,8 @@ typedef struct blackboxMainState_s {
     int16_t rpmCmd_f[MAXU];
     uint16_t rpmOmega_f[MAXU];
     uint16_t rpmControlRan[MAXU];
+    uint16_t rpmSlope[MAXU];
+    uint16_t rpmSlopeEst[MAXU];
 #endif
 #ifdef USE_PITOT
     // pitot readings: pressures stored as centi-Pascals (×100) to preserve sign,
@@ -1261,6 +1281,8 @@ static void writeIntraframe(void)
         blackboxWriteSigned16VBArray(blackboxCurrent->rpmCmd_f, MAXU);
         blackboxWriteUnsigned16VBArray(blackboxCurrent->rpmOmega_f, MAXU);
         blackboxWriteUnsigned16VBArray(blackboxCurrent->rpmControlRan, MAXU);
+        blackboxWriteUnsigned16VBArray(blackboxCurrent->rpmSlope, MAXU);
+        blackboxWriteUnsigned16VBArray(blackboxCurrent->rpmSlopeEst, MAXU);
     }
 #endif
 #ifdef USE_PITOT
@@ -1579,6 +1601,18 @@ static void writeInterframe(void)
 
         // rpmControlRan: 1 if the closed loop law set d this loop
         arraySubUint16(deltas16, blackboxCurrent->rpmControlRan, blackboxLast->rpmControlRan, MAXU);
+        for (int i=0; i < MAXU; i++)
+            deltas[i] = deltas16[i];
+        blackboxWriteTag8_8SVB(deltas, MAXU);
+
+        // rpmSlope: model slope d omega_ss / d d at rpmCmd_f, rad/s per unit command
+        arraySubUint16(deltas16, blackboxCurrent->rpmSlope, blackboxLast->rpmSlope, MAXU);
+        for (int i=0; i < MAXU; i++)
+            deltas[i] = deltas16[i];
+        blackboxWriteTag8_8SVB(deltas, MAXU);
+
+        // rpmSlopeEst: estimated slope (learner_rpm_slope_est), rad/s per unit command
+        arraySubUint16(deltas16, blackboxCurrent->rpmSlopeEst, blackboxLast->rpmSlopeEst, MAXU);
         for (int i=0; i < MAXU; i++)
             deltas[i] = deltas16[i];
         blackboxWriteTag8_8SVB(deltas, MAXU);
@@ -2112,6 +2146,8 @@ static void loadMainState(timeUs_t currentTimeUs)
         blackboxCurrent->rpmCmd_f[i] = lrintf(indiRun.rpmCmd_f[i] * UNIT_FLOAT_TO_SIGNED16VB);
         blackboxCurrent->rpmOmega_f[i] = lrintf(indiRun.rpmOmega_f[i]);
         blackboxCurrent->rpmControlRan[i] = indiRun.rpmControlRan[i] ? 1 : 0;
+        blackboxCurrent->rpmSlope[i] = lrintf(constrainf(indiRun.rpmSlope[i], 0.f, 65535.f));
+        blackboxCurrent->rpmSlopeEst[i] = lrintf(constrainf(indiRun.rpmSlopeEst[i], 0.f, 65535.f));
     }
 #endif
 #ifdef USE_PITOT
@@ -2960,6 +2996,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_RAMP_AMPLITUDE, "%d",  learnerConfig()->nullRampAmp);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_HARDCODED, "%d",  learnerConfig()->nullHardcoded);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_NULL_SELECT_MAX_ELEM, "%d",  learnerConfig()->nullSelectMaxElem);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LEARNER_RPM_SLOPE_EST, "%d",  learnerConfig()->rpmSlopeEst);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_TYPE, "%d",  proberConfig()->type);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_ACT_MASK, "%d",  proberConfig()->actMask);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PROBER_PRE_DELAY_MS, "%d",  proberConfig()->preDelayMs);

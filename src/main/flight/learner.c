@@ -74,7 +74,7 @@ learning_query_state_t learningQueryState = LEARNING_QUERY_IDLE;
 #define LEARNER_DEFAULT(multirotor, tailsitter) (multirotor)
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 11);
+PG_REGISTER_WITH_RESET_TEMPLATE(learnerConfig_t, learnerConfig, PG_LEARNER_CONFIG, 12);
 PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig, 
     .modeProbing = (uint8_t) (LEARN_PROBING_AFTER_CATAPULT | LEARN_PROBING_AFTER_THROW),
     // in-flight learning (LEARN_DURING_FLIGHT) is available, but off by default for all crafts
@@ -121,6 +121,7 @@ PG_RESET_TEMPLATE(learnerConfig_t, learnerConfig,
     .nullRampAmp = 0,
     .nullHardcoded = false,
     .nullSelectMaxElem = false,
+    .rpmSlopeEst = LEARNER_RPM_SLOPE_LOG,
 );
 
 // extern
@@ -800,6 +801,165 @@ static NOINLINE void learnerApplyProfiles(bool learning) { // not FAST_CODE: ITC
 }
 
 static bool isRunningNullExcitation = false;
+static bool actRlsFrozen = false; // motor RLS conditioned on tau and c (after the query)
+
+// Motor model learning after the query (a, b and the slope scale alpha) only
+// uses samples with the motor command in [D_LOW, D_HIGH]: near idle and full
+// command the model (ESC idle, sqrt term, intercept) and the clipping of the
+// motor make the samples misleading, e.g. while the motors spool up from idle
+// right after the query.
+#define MOTOR_AFTER_QUERY_D_LOW     0.15f
+#define MOTOR_AFTER_QUERY_D_HIGH    0.9f
+
+// motor RLS after the query (learner_mode_act with LEARN_DURING_FLIGHT): a and
+// b (x[0], x[1]) keep learning, tau (x[3]) and the intercept (x[2]) stay as
+// probed. Freezing them is conditioning on them: the covariance of a and b
+// becomes the Schur complement  P_ab - P_af P_ff^-1 P_fa  (the probe leaves
+// a, b and c strongly correlated, so the marginal P_ab would give a and b a
+// far too large gain right after the query), and the cross covariance is
+// zeroed. Done once when the query is finished; it is idempotent.
+static NOINLINE void motorRlsFreezeTauIdle(rls_t *rls) {
+    const int n = rls->n; // 4, column major
+    float *P = rls->P;
+#define RLS_P(row, col) P[(col)*n + (row)]
+    const float f00 = RLS_P(2, 2), f01 = RLS_P(2, 3), f11 = RLS_P(3, 3);
+    const float det = f00 * f11 - f01 * f01;
+    if (det > 1e-12f * MAX(f00 * f11, 1e-30f)) {
+        // P_ff^-1 = [f11 -f01; -f01 f00] / det
+        const float i00 = f11 / det, i01 = -f01 / det, i11 = f00 / det;
+        float S[2][2];
+        for (int r = 0; r < 2; r++) {
+            for (int c = 0; c < 2; c++) {
+                const float pr2 = RLS_P(r, 2), pr3 = RLS_P(r, 3);
+                const float p2c = RLS_P(2, c), p3c = RLS_P(3, c);
+                S[r][c] = RLS_P(r, c) - (pr2 * (i00 * p2c + i01 * p3c) + pr3 * (i01 * p2c + i11 * p3c));
+            }
+        }
+        for (int r = 0; r < 2; r++) {
+            for (int c = 0; c < 2; c++) {
+                RLS_P(r, c) = S[r][c];
+            }
+        }
+    }
+    for (int r = 0; r < 2; r++) {
+        for (int c = 2; c < 4; c++) {
+            RLS_P(r, c) = 0.f;
+            RLS_P(c, r) = 0.f;
+        }
+    }
+#undef RLS_P
+}
+
+// motor RLS sample after the query, see motorRlsFreezeTauIdle: the frozen part
+// moves to the output and its regressors are zeroed. With the cross
+// covariance zero, this is the exact 2 parameter RLS of a and b, and x[2],
+// x[3] do not change. A[0] is the (filtered) command d. NOINLINE:
+// updateLearner is FAST_CODE and ITCM is full.
+static NOINLINE void motorRlsSampleAB(rls_t *rls, float *A, float y) {
+    if ((A[0] < MOTOR_AFTER_QUERY_D_LOW) || (A[0] > MOTOR_AFTER_QUERY_D_HIGH)) {
+        return;
+    }
+    y -= A[2] * rls->x[2] + A[3] * rls->x[3];
+    A[2] = 0.f;
+    A[3] = 0.f;
+    rlsNewSample(rls, A, &y, learnerFixedLambda());
+}
+
+// ---- motor slope for the INDI rpm loop (learner_rpm_slope_est)
+//
+// Model slope from the learned motor model omega = a d + b sqrt(d) + c:
+//   s(d) = a + b / (2 sqrt(max(d, 0.1)))
+// evaluated by indi.c at the synchronised command rpmCmd_f. Unlike
+// omegaMax = a + b, which extrapolates the probe (up to ~50 % command) to
+// full command, s(d) is evaluated where the motors were probed and fly.
+//
+// Estimator: scale alpha on the model slope, from the rpm loop's signals,
+// which are in sync (both through z^-Nd, H_tau_d, H_tau_f):
+//   HP(rpmOmega_f) = alpha * HP(omegaModel(rpmCmd_f)),  omegaModel(d) = a d + b sqrt(d)
+// The high pass removes intercepts (idle, slow voltage changes), so alpha is
+// the local gain error of the model. Exponentially weighted least squares
+// (an instrumental variable, the rpm setpoint, made no difference in simulation):
+//   alpha = (w0 + sum lambda^k x y) / (w0 + sum lambda^k x x)
+// It starts at 1 (prior weight w0) when the query is done, forgets only while
+// excited (lambda_k = 1 - (1 - lambda) min(1, x^2 / xRef^2)), is limited to
+// [0.5, 2] and resets with LEARNER_MODE off. tau and idle stay as probed.
+// Uses only rpmCmd_f in [MOTOR_AFTER_QUERY_D_LOW, _HIGH].
+#define RPM_SLOPE_HP_HZ         2.f    // high pass on x, y
+#define RPM_SLOPE_FORGET_S      1.f    // forgetting time constant while fully excited
+#define RPM_SLOPE_X_REF         50.f   // rad/s of HP(omegaModel) at which forgetting is full
+#define RPM_SLOPE_PRIOR_S       0.2f   // prior weight, in seconds of full excitation
+#define RPM_SLOPE_ALPHA_MIN     0.5f
+#define RPM_SLOPE_ALPHA_MAX     2.f
+
+typedef struct rpmSlopeEstimator_s {
+    pt1Filter_t lpX, lpY; // high pass = signal - low pass
+    float sxx, sxy;
+} rpmSlopeEstimator_t;
+
+static rpmSlopeEstimator_t rpmSlopeEstimator[MAXU];
+static bool rpmSlopeBootstrapped = false;
+
+// not FAST_CODE: ITCM is full
+static NOINLINE void updateRpmSlope(bool airborne) {
+    const learnerConfig_t *config = learnerConfig();
+    const bool modelValid = airborne && learnRun.initialized && (learningQueryState == LEARNING_QUERY_DONE);
+    const bool estimate = modelValid && (config->rpmSlopeEst != LEARNER_RPM_SLOPE_OFF);
+    const bool bootstrap = estimate && !rpmSlopeBootstrapped;
+
+    const float f = indiRun.indiFrequency;
+    const float lambda0 = 1.f - 1.f / (RPM_SLOPE_FORGET_S * f);
+    const float w0 = RPM_SLOPE_PRIOR_S * f * sq(RPM_SLOPE_X_REF);
+    const float hpGain = pt1FilterGain(RPM_SLOPE_HP_HZ, indiRun.dT);
+
+    indiRun.rpmSlopeMode = config->rpmSlopeEst;
+    for (int act = 0; act < MAXU; act++) {
+        const bool motor = (act < indiRun.actNum) && (config->actMask & (1 << act))
+            && (indiRun.actType[act] == INDI_ACT_TYPE_MOTOR);
+        if (!modelValid || !motor) {
+            indiRun.rpmModelA[act] = 0.f;
+            indiRun.rpmModelB[act] = 0.f;
+            indiRun.rpmSlopeAlpha[act] = 0.f;
+            continue;
+        }
+
+        const float a = 1e3f * actRls[act].x[0]; // inverse y-scale, see updateLearner
+        const float b = 1e3f * actRls[act].x[1];
+        indiRun.rpmModelA[act] = a;
+        indiRun.rpmModelB[act] = b;
+
+        if (!estimate) {
+            indiRun.rpmSlopeAlpha[act] = 0.f;
+            continue;
+        }
+
+        rpmSlopeEstimator_t *e = &rpmSlopeEstimator[act];
+        const float d = MAX(indiRun.rpmCmd_f[act], 0.f);
+        const float x = a * d + b * sqrtf(d);
+        const float y = indiRun.rpmOmega_f[act];
+        if (bootstrap) {
+            pt1FilterInit(&e->lpX, hpGain);
+            pt1FilterInit(&e->lpY, hpGain);
+            e->lpX.state = x;
+            e->lpY.state = y;
+            e->sxx = w0;
+            e->sxy = w0;
+            indiRun.rpmSlopeAlpha[act] = 1.f;
+        }
+        const float hx = x - pt1FilterApply(&e->lpX, x);
+        const float hy = y - pt1FilterApply(&e->lpY, y);
+        if ((d < MOTOR_AFTER_QUERY_D_LOW) || (d > MOTOR_AFTER_QUERY_D_HIGH)) {
+            continue; // high passes keep running
+        }
+
+        const float lambda = 1.f - (1.f - lambda0) * MIN(1.f, sq(hx) / sq(RPM_SLOPE_X_REF));
+        e->sxx = lambda * e->sxx + hx * hx;
+        e->sxy = lambda * e->sxy + hx * hy;
+        if (e->sxx > 1e-3f * w0) {
+            indiRun.rpmSlopeAlpha[act] = constrainf(e->sxy / e->sxx, RPM_SLOPE_ALPHA_MIN, RPM_SLOPE_ALPHA_MAX);
+        }
+    }
+    rpmSlopeBootstrapped = estimate;
+}
 
 #ifdef STM32H7
 FAST_CODE
@@ -827,6 +987,8 @@ void updateLearner(timeUs_t current) {
         inflightInitDone = true;
     }
 
+    updateRpmSlope(airborne);
+
     if (!learnRun.initialized) {
         return; // no can do
     }
@@ -848,8 +1010,16 @@ void updateLearner(timeUs_t current) {
     bool learnFx = (config->modeFx & LEARN_DURING_FLIGHT && !proberRuntime.isInitialized)
         || ((config->modeFx & LEARN_DURING_PROBING) && probing);
 
+    // after the query, LEARN_DURING_FLIGHT continues with a and b only: tau and
+    // the idle speed (or intercept c) stay as probed (see the motor RLS below).
+    // (the prober clears isInitialized when it is done, so the first term
+    // below is true after the query as well)
+    const bool learnActAfterQuery = (config->modeAct & LEARN_DURING_FLIGHT)
+        && (learningQueryState == LEARNING_QUERY_DONE);
+
     bool learnAct = (config->modeAct & LEARN_DURING_FLIGHT && !proberRuntime.isInitialized)
-        || ((config->modeAct & LEARN_DURING_PROBING) && probing);
+        || ((config->modeAct & LEARN_DURING_PROBING) && probing)
+        || learnActAfterQuery;
 
     bool learnHover = (config->modeHover & LEARN_DURING_FLIGHT && !proberRuntime.isInitialized)
         || ((config->modeHover & LEARN_DURING_PROBING) && probing);
@@ -1061,13 +1231,22 @@ void updateLearner(timeUs_t current) {
                     continue;
             }
 
-            rlsNewSample( &actRls[act], A, &y, learnerFixedLambda() );
+            if (learnActAfterQuery) {
+                if (!actRlsFrozen) {
+                    motorRlsFreezeTauIdle(&actRls[act]);
+                }
+                motorRlsSampleAB(&actRls[act], A, y);
+            } else {
+                rlsNewSample( &actRls[act], A, &y, learnerFixedLambda() );
+            }
             if (simple) {
                 actRls[act].x[1] = 0.f;
                 actRls[act].x[2] = 0.f;
             }
         }
     }
+
+    actRlsFrozen = learnActAfterQuery;
 
     learnerTimings.motor = cmpTimeUs(micros(), learnerTimings.start);
 

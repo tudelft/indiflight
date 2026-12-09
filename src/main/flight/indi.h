@@ -38,6 +38,7 @@
 #define MAX_SUPPORTED_PSEUDOCONTROLS 6
 #define MAXV MAX_SUPPORTED_PSEUDOCONTROLS
 #define RPM_CTL_MAX_DELAY 32 // max ESC command delay N_d of the INDI rpm controller, in loop iterations
+#define INDI_SLOPE_D_MIN 0.1f // motor slope a + b / (2 sqrt(d)) is evaluated at d >= this, so the sqrt term stays finite
 
 #if (MAXU > 8)
 #error "Blackbox will crash. Fix it to accept more that MAXU > 8"
@@ -294,6 +295,18 @@ typedef struct indiRuntime_s {
     float rpmOmega_f[MAXU]; // filtered ESC rpm, rad/s
     bool rpmControlRan[MAXU]; // closed loop law set d[i] this loop. false: open loop or overridden
     bool uStateFromRpm[MAXU]; // set by rpmControl, consumed by the next indiUpdateActuatorState
+
+    // ---- motor slope d omega_ss / d d (learner_rpm_slope_est). The learner
+    // sets the model and the estimate every loop, 0 when it has none:
+    //   slope(d) = alpha * (a + b / (2 sqrt(max(d, 0.1))))
+    // The rpm loop divides by it instead of omegaMax with mode ON or MODEL.
+    uint8_t rpmSlopeMode; // learner_rpm_slope_t
+    float rpmModelA[MAXU]; // a of omega = a d + b sqrt(d) + c, rad/s. 0: no model
+    float rpmModelB[MAXU]; // b, rad/s
+    float rpmSlopeAlpha[MAXU]; // estimated scale on the model slope. 0: no estimate
+    float rpmSlope[MAXU]; // model slope at rpmCmd_f, rad/s per unit command (logged)
+    float rpmSlopeEst[MAXU]; // estimated slope at rpmCmd_f, rad/s per unit command (logged)
+    float rpmCtlSlope[MAXU]; // slope the rpm loop divides by. 0: omegaMax
 
     // ---- housekeeping
     float dT; // target looptime in Sec

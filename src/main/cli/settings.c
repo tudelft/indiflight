@@ -501,6 +501,11 @@ static const char * const lookupTableLearnerControl[] = {
     "OFF", "FULL", "RATE"
 };
 
+// order of learner_rpm_slope_t
+static const char * const lookupTableLearnerRpmSlope[] = {
+    "OFF", "LOG", "ON", "MODEL"
+};
+
 // order of prober_type_t
 static const char * const lookupTableProberType[] = {
     "STEPS", "STEPRAMPS", "NOISE", "ORTHO"
@@ -689,6 +694,7 @@ const lookupTableEntry_t lookupTables[] = {
 #ifdef USE_LEARNER
     LOOKUP_TABLE_ENTRY(lookupTableProberType),
     LOOKUP_TABLE_ENTRY(lookupTableLearnerControl),
+    LOOKUP_TABLE_ENTRY(lookupTableLearnerRpmSlope),
 #endif
 #ifdef USE_LOCAL_POSITION
     LOOKUP_TABLE_ENTRY(lookupTablePositionAttitudeMapping),
@@ -1455,6 +1461,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_LEARNER_NULL_RAMP_AMPLITUDE, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullRampAmp) },
     { PARAM_NAME_LEARNER_NULL_HARDCODED,    VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullHardcoded) },
     { PARAM_NAME_LEARNER_NULL_SELECT_MAX_ELEM, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, nullSelectMaxElem) },
+    { PARAM_NAME_LEARNER_RPM_SLOPE_EST,     VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_LEARNER_RPM_SLOPE }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, rpmSlopeEst) },
     { PARAM_NAME_LEARNER_IMU_LOWPASS_HZ,    VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, imuFiltHz) },
     { PARAM_NAME_LEARNER_FX_LOWPASS_HZ,     VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, fxFiltHz) },
     { PARAM_NAME_LEARNER_MOTOR_LOWPASS_HZ,  VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 100 }, PG_LEARNER_CONFIG, offsetof(learnerConfig_t, motorFiltHz) },

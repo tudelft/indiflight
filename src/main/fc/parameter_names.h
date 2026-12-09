@@ -277,6 +277,7 @@
 #define PARAM_NAME_LEARNER_NULL_RAMP_AMPLITUDE "learner_null_ramp_amplitude"
 #define PARAM_NAME_LEARNER_NULL_HARDCODED "learner_null_hardcoded"
 #define PARAM_NAME_LEARNER_NULL_SELECT_MAX_ELEM "learner_null_select_max_elem"
+#define PARAM_NAME_LEARNER_RPM_SLOPE_EST "learner_rpm_slope_est"
 #define PARAM_NAME_LEARNER_IMU_LOWPASS_HZ "learner_imu_lowpass_hz"
 #define PARAM_NAME_LEARNER_FX_LOWPASS_HZ "learner_fx_lowpass_hz"
 #define PARAM_NAME_LEARNER_MOTOR_LOWPASS_HZ "learner_motor_lowpass_hz"

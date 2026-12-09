@@ -574,6 +574,7 @@ class IndiflightLog(object):
         #   servo[5]           tricopter tail servo, PWM us
         #   rpmOmega_f[0..7]   rad/s already (fork only)
         #   rpmControlRan[0..7] 0/1 flag (fork only)
+        #   rpmSlope[0..7], rpmSlopeEst[0..7]  rad/s per unit command already (fork only)
         #   extTime            us
         #   latest_key_pressed, tt_active, nn_active: integer flags/codes
         #   GPS_numSat         count

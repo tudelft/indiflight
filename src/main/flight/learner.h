@@ -40,6 +40,15 @@ typedef enum learner_control_e {
                                 // no force control, limits leave room for the excitation
 } learner_control_t;
 
+// motor slope d omega_ss / d d used by the INDI rpm loop (learner_rpm_slope_est).
+// Order of lookupTableLearnerRpmSlope.
+typedef enum learner_rpm_slope_e {
+    LEARNER_RPM_SLOPE_OFF = 0,  // no estimator. The model slope is still logged
+    LEARNER_RPM_SLOPE_LOG,      // estimator runs and is logged, rpm loop divides by omegaMax
+    LEARNER_RPM_SLOPE_ON,       // rpm loop uses the estimated slope
+    LEARNER_RPM_SLOPE_MODEL,    // rpm loop uses the model slope a + b / (2 sqrt(d)), estimator only logged
+} learner_rpm_slope_t;
+
 // --- config
 typedef struct learnerConfig_s {
     uint8_t modeProbing;
@@ -91,6 +100,7 @@ typedef struct learnerConfig_s {
     uint8_t nullHardcoded;      // 1: always the pairs 1+4, 2+5, 3+6 (6 motors only), not the learned vectors
     uint8_t nullSelectMaxElem;  // selection of the learned vectors, largest Gram determinant of the vectors
                                 // 0: at unit length (angles only), 1: at max element 1 (as applied, also rewards thrust)
+    uint8_t rpmSlopeEst;        // learner_rpm_slope_t: motor slope estimator after the query, and its use in the rpm loop
 } learnerConfig_t;
 
 PG_DECLARE(learnerConfig_t, learnerConfig);

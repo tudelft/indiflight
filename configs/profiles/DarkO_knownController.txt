@@ -473,6 +473,7 @@ set learner_null_step_amplitude = 35     # %
 set learner_null_ramp_amplitude = 0      # %
 set learner_null_hardcoded = 0         # 1: always the pairs 1+4, 2+5, 3+6 (6 motors only, modular_drone2)
 set learner_null_select_max_elem = 0   # learned vectors: largest Gram det at 0: unit length, 1: max element 1 (as applied)
+set learner_rpm_slope_est = LOG        # motor slope for the INDI rpm loop after the query. OFF, LOG (estimate logged only), ON (rpm loop uses the estimate), MODEL (uses a + b/(2 sqrt d))
 set learner_simple_motor_model = 0
 set learner_rls_lambda = 1000000       # * 1e-6, 1000000: no forgetting. 0: bandwidth equation (~0.995)
 set learner_hardcode_max_rpm = 0       # 0: OFF, >0 : the hardcoded rpm value

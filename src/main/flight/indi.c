@@ -711,6 +711,11 @@ static void updateUStateFs(int i) {
 //
 // With indi_use_rpm_ctl = 0, K = 0, or without valid rpm telemetry, this is
 // the open loop d = lin(u).
+//
+// With learner_rpm_slope_est ON or MODEL, omegaMax is replaced by the local
+// slope d omega_ss / d d of the motor at d_f (rpmCtlSlope): K = 1 then
+// removes the whole rpm error in one motor time constant, also where the
+// motor curve is steep or flat, and independent of an extrapolated omegaMax.
 #ifdef STM32H7
 FAST_CODE
 #endif
@@ -734,7 +739,8 @@ static float rpmControl(int i, bool rpmValid) {
     float dOmega = indiRun.omegaSp[i] - indiRun.rpmOmega_f[i];
     indiRun.rpmControlRan[i] = true;
     indiRun.uStateFromRpm[i] = true; // see indiUpdateActuatorState
-    return constrainf(indiRun.rpmCmd_f[i] + indiRun.rpmCtlGain * dOmega / omegaMax, 0.f, dMax);
+    float slope = (indiRun.rpmCtlSlope[i] > 1.f) ? indiRun.rpmCtlSlope[i] : omegaMax;
+    return constrainf(indiRun.rpmCmd_f[i] + indiRun.rpmCtlGain * dOmega / slope, 0.f, dMax);
 }
 
 #ifdef USE_THROW_TO_ARM
@@ -1158,6 +1164,25 @@ void indiUpdateActuatorState( float* motors, float* servos ) {
     }
 }
 
+// motor slope at the synchronised command (learner_rpm_slope_est). NOINLINE:
+// LTO would inline it into the FAST_CODE inner loop task, and ITCM is full.
+static NOINLINE void indiUpdateRpmSlope(int i) {
+    float slope = 0.f;
+    if ((indiRun.rpmModelA[i] > 0.f) || (indiRun.rpmModelB[i] > 0.f)) {
+        slope = indiRun.rpmModelA[i] + indiRun.rpmModelB[i] / (2.f * sqrtf(MAX(indiRun.rpmCmd_f[i], INDI_SLOPE_D_MIN)));
+    }
+    indiRun.rpmSlope[i] = MAX(slope, 0.f); // a < 0 with large b is possible
+    indiRun.rpmSlopeEst[i] = indiRun.rpmSlopeAlpha[i] * indiRun.rpmSlope[i];
+    indiRun.rpmCtlSlope[i] = 0.f;
+#ifdef USE_LEARNER
+    if (indiRun.rpmSlopeMode == LEARNER_RPM_SLOPE_ON) {
+        indiRun.rpmCtlSlope[i] = indiRun.rpmSlopeEst[i];
+    } else if (indiRun.rpmSlopeMode == LEARNER_RPM_SLOPE_MODEL) {
+        indiRun.rpmCtlSlope[i] = indiRun.rpmSlope[i];
+    }
+#endif
+}
+
 // Feeds the INDI rpm loop with what the ESCs actually received this loop:
 // the final normalized motor commands, after every override (throw, learner,
 // NN/PID mode, lead-lag, disturbance injection), and 0 when disarmed. Runs
@@ -1189,6 +1214,8 @@ void indiUpdateRpmCtlState( const float* motors ) {
 
         // H_tau_f on the ESC rpm
         indiRun.rpmOmega_f[i] = pt1FilterApply(&indiRun.rpmOmegaFilter[i], indiRun.omega[i]);
+
+        indiUpdateRpmSlope(i);
     }
 }
 
