@@ -733,6 +733,7 @@ static float rpmControl(int i, bool rpmValid) {
     float dMax = indiLinearization(&indiRun.lin[i], indiRun.actMax[i]);
     float dOmega = indiRun.omegaSp[i] - indiRun.rpmOmega_f[i];
     indiRun.rpmControlRan[i] = true;
+    indiRun.uStateFromRpm[i] = true; // see indiUpdateActuatorState
     return constrainf(indiRun.rpmCmd_f[i] + indiRun.rpmCtlGain * dOmega / omegaMax, 0.f, dMax);
 }
 
@@ -1128,6 +1129,17 @@ void indiUpdateActuatorState( float* motors, float* servos ) {
 
                     // fallback option 2: use actLag filter. TODO
                 }
+
+                // The rpm loop regulates omega to omegaMax * sqrt(u) and sets d
+                // itself, so curve(d) is not the thrust it produces (ESC idle,
+                // output curve and max rpm errors). INDI must increment from
+                // the state the rpm loop regulates, or a steady-state error
+                // G * (u - curve(d)) remains. The measured rpm already contains
+                // the motor dynamics, so no lag model.
+                if (indiRun.uStateFromRpm[i] && (indiRun.actMaxOmega[i] >= 1.f)) {
+                    indiRun.uState[i] = sq(indiRun.omega[i] / indiRun.actMaxOmega[i]);
+                }
+                indiRun.uStateFromRpm[i] = false;
 
                 motor++;
                 break;

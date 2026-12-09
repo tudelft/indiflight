@@ -293,6 +293,7 @@ typedef struct indiRuntime_s {
     float rpmCmd_f[MAXU]; // delayed, motor-modelled, filtered applied command [0, 1]
     float rpmOmega_f[MAXU]; // filtered ESC rpm, rad/s
     bool rpmControlRan[MAXU]; // closed loop law set d[i] this loop. false: open loop or overridden
+    bool uStateFromRpm[MAXU]; // set by rpmControl, consumed by the next indiUpdateActuatorState
 
     // ---- housekeeping
     float dT; // target looptime in Sec

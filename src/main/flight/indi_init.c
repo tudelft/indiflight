@@ -438,6 +438,7 @@ void initIndiRuntime(void) {
             indiRun.omegaSp[i] = 0.f; // motor speed setpoint rad/s
             indiRun.rpmCmd_f[i] = 0.f; // modelled command of the rpm loop
             indiRun.rpmOmega_f[i] = 0.f; // filtered ESC rpm of the rpm loop
+            indiRun.uStateFromRpm[i] = false;
             indiRun.rpmCmdHistIdx[i] = 0;
             for (int k = 0; k < RPM_CTL_MAX_DELAY + 1; k++) {
                 indiRun.rpmCmdHist[i][k] = 0.f; // past applied commands
