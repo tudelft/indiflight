@@ -380,10 +380,14 @@ Inner-loop comparison under an imperfect motor model (hexarotor throw-and-learn,
 slower falling edges, battery sag and discharge, rpm noise; needs pandas):
 
 ```sh
-make TARGET=MOCKUP PROFILE=HexDemo_post_fix YES=y
-python support/simulation/motorModelSimAnalysis.py /tmp/mm --lib new=obj/main/indiflight_MOCKUP.so \
-    --lib base=<library of the reference commit> --seeds 0 1 2 -j 16 -- --kesc 0.75
+python support/simulation/motorModelSimAnalysis.py /tmp/mm --build --seeds 0 1 2 -j 16 [-- --kesc 0.75]
 ```
+
+It runs 8 configurations (open loop, rpm loop with omegaMax gain, model slope
+or estimated slope, each with and without a and b learned after the query) and
+prints a table, the main column is the RMS velocity error over the waypoints.
+Arguments after `--` go to `motorModelSim.py`, e.g.
+`--cli "set learner_null_enable = 0"`; give a tag as `--tag=-name`.
 
 Regression check in simulation (a few seconds per scenario):
 

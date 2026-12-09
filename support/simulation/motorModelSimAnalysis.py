@@ -1,12 +1,28 @@
-"""Run and compare configurations of motorModelSim.py (needs pandas, and the
-indiflight_log_tools in support/LogAnalysis).
+"""Run and compare INDI motor paths with motorModelSim.py (needs pandas, and the
+indiflight_log_tools in support/LogAnalysis). One command runs every
+configuration and seed in parallel and prints the table:
 
-    python support/simulation/motorModelSimAnalysis.py OUTDIR \\
-        --lib base=obj/base.so --lib new=obj/main/indiflight_MOCKUP.so \\
-        [--only NAME ...] [--seeds 0 1] [-j 8] [-- extra motorModelSim args]
+    python support/simulation/motorModelSimAnalysis.py OUTDIR [--build] \\
+        [--lib obj/main/indiflight_MOCKUP.so] [--only 1-ol 2-ol-ab ...] \\
+        [--seeds 0 1 2] [-j 16] [--no-run] [-- extra motorModelSim args]
 
-Configurations are in CONFIGS below: (library, cli commands). Metrics, from
-the first position step to the end:
+--build first runs  make TARGET=MOCKUP PROFILE=HexDemo_post_fix.
+Each run writes OUTDIR/<config>-s<seed>/ (eeprom, blackbox log, truth.npz) and
+<config>-s<seed>.log. The table (mean +- std over seeds) is also written to
+OUTDIR/results.md, the per-seed values to OUTDIR/results.csv.
+
+Configurations (CONFIGS below). Everything else is the profile, i.e. the
+nullspace excitation as set in HexDemo_post_fix. The learned omegaMax is used
+(learner_hardcode_max_rpm = 0, omegaMax = a + b as written by the learner).
+  ab        learner_mode_act = 3: a and b keep learning after the query
+  rpm-wmax  rpm loop, gain K / omegaMax          (learner_rpm_slope_est = LOG)
+  rpm-model rpm loop, gain K / s(d), model slope  (MODEL)
+  rpm-est   rpm loop, gain K / (alpha s(d)), alpha estimated (ON)
+
+Metrics, over the waypoint phase (first position step to the end of the last
+step, tSteps .. tSteps + nSteps * stepS):
+  vel      RMS velocity error |vel - velSp| [m/s] (controller's estimate)
+  velT     the same with the true velocity of the sim [m/s]
   pos      RMS position error to the setpoint [m]
   rate     RMS rate error gyroSp - gyro [rad/s]
   alpha    RMS angular acceleration error alphaSp - alpha [rad/s^2]
@@ -16,6 +32,7 @@ the first position step to the end:
   sEst     median |slope / true slope - 1| of rpmSlopeEst (estimator)
   wmax     learned omegaMax = a + b (as written to the profile) / true wmax
   tauMs    learned motor time constant [ms]
+  tQuery   time the query was done (rpmSlope > 0) [s], must be < tSteps
 """
 import sys, os, subprocess, itertools
 import numpy as np
@@ -26,7 +43,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 sys.path.insert(0, os.path.join(ROOT, "support/LogAnalysis/indiflight_log_tools"))
 sys.path.insert(0, os.path.join(ROOT, "support/simulation"))
 
-PROFILE = os.path.join(ROOT, "configs/profiles/HexDemo_post_fix.txt")
+PROFILE_NAME = "HexDemo_post_fix"
+PROFILE = os.path.join(ROOT, f"configs/profiles/{PROFILE_NAME}.txt")
+LIB = os.path.join(ROOT, "obj/main/indiflight_MOCKUP.so")
 
 
 def indi(*cmds):
@@ -39,27 +58,28 @@ def indi(*cmds):
 
 
 COMMON = ["set learner_hardcode_max_rpm = 0"]  # learned (extrapolated) omegaMax = a + b
-RPM = indi("indi_use_rpm_ctl = 1")
+NOAB = ["set learner_mode_act = 2"]  # probing only
 AB = ["set learner_mode_act = 3"]  # probing + a, b in flight after the query
-EST = ["set learner_rpm_slope_est = ON"]
-F20 = indi("indi_rpm_ctl_lpf_hz = 20")
+OL = indi("indi_use_rpm_ctl = 0")
+RPM = indi("indi_use_rpm_ctl = 1")
+
+
+def slope(mode):
+    return [f"set learner_rpm_slope_est = {mode}"]
+
 
 CONFIGS = {
-    # baselines: reference commit (open loop; rpm loop with gain K / omegaMax)
-    "base-ol":        ("base", COMMON),
-    "base-rpm":       ("base", COMMON + RPM),
-    # open loop, a and b learned in flight after the query
-    "ol-ab":          ("new", COMMON + AB),
-    # rpm loop gain K / s(d): learned model slope, or with the estimated scale
-    "rpm-model":      ("new", COMMON + RPM + ["set learner_rpm_slope_est = MODEL"]),
-    "rpm-est":        ("new", COMMON + RPM + EST),
-    "rpm-est-ab":     ("new", COMMON + RPM + AB + EST),
-    # rpm loop filter H_tau_f at 20 Hz instead of the profile's 10 Hz
-    "base-rpm-f20":   ("base", COMMON + RPM + F20),
-    "rpm-model-f20":  ("new", COMMON + RPM + F20 + ["set learner_rpm_slope_est = MODEL"]),
-    "rpm-est-f20":    ("new", COMMON + RPM + F20 + EST),
-    "rpm-est-ab-f20": ("new", COMMON + RPM + F20 + AB + EST),
+    "1-ol":           COMMON + OL + NOAB + slope("LOG"),
+    "2-ol-ab":        COMMON + OL + AB + slope("LOG"),
+    "3-rpm-wmax":     COMMON + RPM + NOAB + slope("LOG"),
+    "4-rpm-wmax-ab":  COMMON + RPM + AB + slope("LOG"),
+    "5-rpm-model":    COMMON + RPM + NOAB + slope("MODEL"),
+    "6-rpm-model-ab": COMMON + RPM + AB + slope("MODEL"),
+    "7-rpm-est":      COMMON + RPM + NOAB + slope("ON"),
+    "8-rpm-est-ab":   COMMON + RPM + AB + slope("ON"),
 }
+
+KEYS = ["vel", "velT", "pos", "rate", "alpha", "chat", "rpmErr", "sMod", "sEst", "wmax", "tauMs", "tQuery"]
 
 
 def runOne(lib, cli, outdir, extra):
@@ -88,9 +108,19 @@ def analyse(outdir):
     d = L.data
     t = d["timeS"].to_numpy()
     t0 = float(tr["tSteps"])
-    w = t >= t0
+    t1 = t0 + float(tr["nSteps"]) * float(tr["stepS"])
+    w = (t >= t0) & (t <= t1)
     res = {}
     res["tEnd"] = t[-1]
+    if t[-1] < t1 - 0.1:
+        raise RuntimeError(f"log ends at {t[-1]:.1f} s, before the end of the waypoints ({t1:.1f} s)")
+
+    vSp = np.stack([d[f"velSp[{i}]"].to_numpy() for i in range(3)], 1)
+    vel = np.stack([d[f"vel[{i}]"].to_numpy() for i in range(3)], 1)
+    res["vel"] = rms(np.linalg.norm((vel - vSp)[w], axis=1))
+    if "vI" in tr:
+        vTrue = np.stack([np.interp(t, tr["t"], tr["vI"][:, i]) for i in range(3)], 1)
+        res["velT"] = rms(np.linalg.norm((vTrue - vSp)[w], axis=1))
     pos = np.stack([d[f"pos[{i}]"] - d[f"posSp[{i}]"] for i in range(3)], 1)[w]
     res["pos"] = rms(np.linalg.norm(pos, axis=1))
     rate = np.stack([d[f"gyroSp[{i}]"] - d[f"gyroADC[{i}]"] for i in range(3)], 1)[w]
@@ -101,7 +131,7 @@ def analyse(outdir):
     fs = 1. / np.median(np.diff(t))
     b, a = butter(2, 20. / (fs / 2.), "high")
     D = np.stack([d[f"d[{i}]"].to_numpy() for i in range(6)], 1)
-    res["chat"] = rms(filtfilt(b, a, D[w], axis=0))
+    res["chat"] = rms(filtfilt(b, a, D, axis=0)[w])
     om = np.stack([d[f"omegaUnfiltered[{i}]"].to_numpy() for i in range(6)], 1)
     sp = np.stack([d[f"omegaSp[{i}]"].to_numpy() for i in range(6)], 1)
     res["rpmErr"] = rms((sp - om)[w])
@@ -118,6 +148,9 @@ def analyse(outdir):
             res[key] = float(np.median(np.abs(s[m] / sTrue[m] - 1.))) if m.any() else np.nan
         else:
             res[key] = np.nan
+    # the learner hands the model slope to INDI once the query is done
+    done = d["rpmSlope[0]"].to_numpy() > 0 if "rpmSlope[0]" in d else np.zeros_like(t, bool)
+    res["tQuery"] = float(t[np.argmax(done)]) if done.any() else np.nan
 
     # learned motor model at the end (motor_N_rls_x raw = rad/s for a, b, c)
     # (median over the last second: the last decoded row can be zeros)
@@ -132,47 +165,76 @@ def analyse(outdir):
     return res
 
 
+def table(results, seeds):
+    """markdown table, mean (+- std over seeds)"""
+    multi = len(seeds) > 1
+    head = "| config | n | " + " | ".join(KEYS) + " |"
+    lines = [head, "|" + "---|" * (len(KEYS) + 2)]
+    for name, rs in results.items():
+        cells = []
+        for k in KEYS:
+            x = np.array([r.get(k, np.nan) for r in rs], dtype=float)
+            if np.all(np.isnan(x)):
+                cells.append("-")
+            elif multi:
+                cells.append(f"{np.nanmean(x):.3f} ± {np.nanstd(x):.3f}")
+            else:
+                cells.append(f"{np.nanmean(x):.3f}")
+        lines.append(f"| {name} | {len(rs)} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     p = ArgumentParser()
     p.add_argument("outdir")
-    p.add_argument("--lib", action="append", default=[], help="name=path")
-    p.add_argument("--only", nargs="*", default=None)
-    p.add_argument("--seeds", nargs="*", type=int, default=[0])
+    p.add_argument("--lib", default=LIB, help="MOCKUP library")
+    p.add_argument("--build", action="store_true", help=f"build the MOCKUP library with PROFILE={PROFILE_NAME} first")
+    p.add_argument("--only", nargs="*", default=None, help="configurations to run, default all")
+    p.add_argument("--seeds", nargs="*", type=int, default=[0, 1, 2])
     p.add_argument("-j", type=int, default=8)
-    p.add_argument("--no-run", action="store_true")
-    p.add_argument("--tag", default="")
+    p.add_argument("--no-run", action="store_true", help="only analyse existing runs")
+    p.add_argument("--tag", default="", help="appended to the run directory names")
     args, extra = p.parse_known_args()
     extra = [e for e in extra if e != "--"]
-    libs = dict(l.split("=", 1) for l in args.lib)
     names = args.only if args.only else list(CONFIGS)
+    outdir = os.path.abspath(args.outdir)
+    lib = os.path.abspath(args.lib)
+
+    if args.build and not args.no_run:
+        subprocess.run(["make", "TARGET=MOCKUP", f"PROFILE={PROFILE_NAME}", "YES=y", f"-j{os.cpu_count()}"],
+                       cwd=ROOT, check=True)
 
     jobs = []
     for name, seed in itertools.product(names, args.seeds):
-        lib, cli = CONFIGS[name]
-        out = os.path.join(os.path.abspath(args.outdir), f"{name}{args.tag}-s{seed}")
-        jobs.append((name, seed, out, os.path.abspath(libs[lib]), cli))
+        out = os.path.join(outdir, f"{name}{args.tag}-s{seed}")
+        jobs.append((name, seed, out, CONFIGS[name]))
 
     if not args.no_run:
-        os.makedirs(args.outdir, exist_ok=True)
+        os.makedirs(outdir, exist_ok=True)
         with ThreadPoolExecutor(args.j) as ex:
-            rcs = list(ex.map(lambda j: runOne(j[3], j[4], j[2], extra + ["--seed", str(j[1])]), jobs))
+            rcs = list(ex.map(lambda j: runOne(lib, j[3], j[2], extra + ["--seed", str(j[1])]), jobs))
         for j, rc in zip(jobs, rcs):
             if rc:
                 print(f"{j[0]} seed {j[1]}: exit {rc}, see {j[2]}.log")
 
-    keys = ["pos", "rate", "alpha", "chat", "rpmErr", "sMod", "sEst", "wmax", "tauMs", "tEnd"]
-    print(f"{'config':<16}{'seed':>5}" + "".join(f"{k:>9}" for k in keys))
-    results = {}
-    for name, seed, out, _, _ in jobs:
+    results, rows = {}, []
+    for name, seed, out, _ in jobs:
         try:
             r = analyse(out)
         except Exception as e:
-            print(f"{name:<16}{seed:>5}  failed: {e}")
+            print(f"{name} seed {seed}: analysis failed: {e}")
             continue
         results.setdefault(name, []).append(r)
-        print(f"{name:<16}{seed:>5}" + "".join(f"{r.get(k, np.nan):>9.3f}" for k in keys))
-    if len(args.seeds) > 1:
-        print("\nmean over seeds")
-        print(f"{'config':<16}{'n':>5}" + "".join(f"{k:>9}" for k in keys))
-        for name, rs in results.items():
-            print(f"{name:<16}{len(rs):>5}" + "".join(f"{np.nanmean([r.get(k, np.nan) for r in rs]):>9.3f}" for k in keys))
+        rows.append([name, seed] + [r.get(k, np.nan) for k in KEYS])
+        if r["tQuery"] != r["tQuery"] or r["tQuery"] > float(np.load(os.path.join(out, "truth.npz"))["tSteps"]):
+            print(f"{name} seed {seed}: warning, query not done before the first step (tQuery {r['tQuery']})")
+
+    md = table(results, args.seeds)
+    print(md)
+    os.makedirs(outdir, exist_ok=True)
+    with open(os.path.join(outdir, f"results{args.tag}.md"), "w") as f:
+        f.write(f"seeds {args.seeds}, motorModelSim args {extra}\n\n" + md + "\n")
+    with open(os.path.join(outdir, f"results{args.tag}.csv"), "w") as f:
+        f.write("config,seed," + ",".join(KEYS) + "\n")
+        for row in rows:
+            f.write(f"{row[0]},{row[1]}," + ",".join(f"{x:.5g}" for x in row[2:]) + "\n")

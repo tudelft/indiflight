@@ -147,7 +147,7 @@ def run(args):
     BAT["fall"] = args.tau_fall_ratio
     dt = 0.000125
     N = int(args.T / dt)
-    rec = {k: [] for k in ["t", "x", "w", "u", "v"]}
+    rec = {k: [] for k in ["t", "x", "vI", "w", "u", "v"]}
     nextWp = 0
     for i in range(N):
         t = sim.t
@@ -163,6 +163,7 @@ def run(args):
         if not (i % 16):  # 500 Hz
             rec["t"].append(t)
             rec["x"].append(mc.xI.copy())
+            rec["vI"].append(mc.vI.copy())
             rec["w"].append(mc.r_w.copy())
             rec["u"].append(mc.r_u.copy())
             rec["v"].append(BAT["v"])
