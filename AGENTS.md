@@ -347,6 +347,43 @@ its own task (`updateThrowFallStateMachine()`, `flight/throw.c`).
   otherwise the command `servo_normalized`. TODO: the feedback is not
   time-aligned with the command, and the 100 deg scale is hardcoded in several
   places (drivers, `indi.c` tailsitter path, learner, prober).
+- **Motor model after the query**: with `learner_mode_act` bit
+  `LEARN_DURING_FLIGHT`, only a and b of `omega = a d + b sqrt(d) + c` keep
+  learning once the query is `DONE` (`motorRlsSampleAB()`); tau and c stay as
+  probed. The freeze conditions the RLS on them once (`motorRlsFreezeTauIdle()`:
+  Schur complement for the a, b covariance, cross covariance zeroed), so the
+  update is the exact 2 parameter RLS; the marginal a, b covariance after a
+  probe at one amplitude is large along the a/b/c split. a, b and the slope
+  estimator only use samples with d in [0.15, 0.9] (`MOTOR_AFTER_QUERY_D_*`):
+  the motors idle right after the query. Before the query, the same bit still learns all four (the prober
+  clears `isInitialized` when it finishes, so `!isInitialized` alone does not
+  mean "no query"). The learned omegaMax written to the profile is `a + b`
+  without c, so it is ~15 % low for the full model; with the open loop map
+  that error partly compensates the curve shape, see motorModelSim below.
+- **Motor slope** (`learner_rpm_slope_est`, `updateRpmSlope()`): from the
+  query on, the learner hands a, b and an estimated scale alpha to
+  `indiRun.rpmModelA/B`, `rpmSlopeAlpha`; `indi.c` evaluates
+  `s(d) = alpha (a + b / (2 sqrt(max(d, 0.1))))` at `rpmCmd_f`
+  (`indiUpdateRpmSlope()`, logged as `rpmSlope`/`rpmSlopeEst`). alpha is a
+  gated, exponentially weighted least squares fit of the
+  high-passed `rpmOmega_f` on the high-passed model output. `ON`/`MODEL` make
+  the rpm loop divide by the slope instead of omegaMax, which removes omegaMax
+  from the loop gain.
+- **rpm loop gain**: `indi_rpm_ctl_gain` is K * 10 (profiles: 10, K = 1). With
+  K = 1 and a matching model, `d = d_f + (omegaSp - omega_f) / s` reduces to the
+  feedforward `omegaSp / s`; `indi_rpm_ctl_lpf_hz` then only shapes the
+  correction of model errors and disturbances (no speed-up of the motor).
+- The new per-loop code is `NOINLINE` and not `FAST_CODE`: on
+  `BOARD=MTKS-H743 PROFILE=HexDemo_post_fix`, ITCM has ~600 bytes left.
+
+Inner-loop comparison under an imperfect motor model (hexarotor throw-and-learn,
+slower falling edges, battery sag and discharge, rpm noise; needs pandas):
+
+```sh
+make TARGET=MOCKUP PROFILE=HexDemo_post_fix YES=y
+python support/simulation/motorModelSimAnalysis.py /tmp/mm --lib new=obj/main/indiflight_MOCKUP.so \
+    --lib base=<library of the reference commit> --seeds 0 1 2 -j 16 -- --kesc 0.75
+```
 
 Regression check in simulation (a few seconds per scenario):
 

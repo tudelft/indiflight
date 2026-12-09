@@ -107,6 +107,14 @@ These flags are set in the profile build-flag headers (for example HexDemo):
 - The SIL writes `eeprom.bin` and `logs-mockup/LOG*.BFL` into the **current working
   directory**. To run several sims in parallel, give each its own working directory,
   or they overwrite each other's EEPROM and logs.
+- `motorModelSim.py` (one run) and `motorModelSimAnalysis.py` (configurations
+  in parallel, one working directory each, metrics from the logs) compare the
+  INDI motor paths under an imperfect learned motor model. The truth motor is
+  patched in via `crafts.motorModel` (asymmetric tau, battery sag/discharge),
+  rpm noise/delay by wrapping `sendMotorSpeeds`. They seed `np.random`, which
+  the IMU noise uses, so runs are reproducible per seed.
+  `--rpm-noise` is a standard deviation (Gaussian), not peak to peak;
+  `--kesc` sets the true ESC curve.
 - A log ends at the last flush, without an "End of log" marker. Check the decoded
   duration (`indiflight_log_tools.IndiflightLog(f).data['timeS']`) before handing it over.
 
