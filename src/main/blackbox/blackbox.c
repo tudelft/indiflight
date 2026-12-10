@@ -2635,6 +2635,9 @@ static bool blackboxWriteSysinfo(void)
 #if defined(USE_ACC)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_ACC_LPF_HZ, "%d",        (int)(accelerometerConfig()->acc_lpf_hz * 100.0f));
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_ACC_HARDWARE, "%d",            accelerometerConfig()->acc_hardware);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_ACC_OFFSET, "%d,%d,%d",       accelerometerConfig()->acc_offset[0],
+                                                                            accelerometerConfig()->acc_offset[1],
+                                                                            accelerometerConfig()->acc_offset[2]);
 #endif
 #ifdef USE_BARO
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_BARO_HARDWARE, "%d",           barometerConfig()->baro_hardware);
