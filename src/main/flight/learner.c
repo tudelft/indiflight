@@ -176,6 +176,10 @@ static positionProfile_t* positionProfileLearned = &dummy;
 // lower bound on a user-set forgetting factor, below this the covariance blows up within a query
 #define LEARNER_RLS_LAMBDA_MIN 0.9f
 
+// motor nonlinearity k written to the profile, the range updateLinearization uses
+#define LEARNER_NONLIN_K_MIN 0.03f
+#define LEARNER_NONLIN_K_MAX 0.7f
+
 static float learnerIdleOmega(void) {
     return learnerConfig()->simpleMotorModel ? LEARNER_HARDCODED_IDLE_OMEGA_RAD_PER_S : 0.f;
 }
@@ -1638,13 +1642,23 @@ void updateLearnedParameters(indiProfile_t* indi, positionProfile_t* pos) {
         //                                            inv y-scale   a-scale     config-scale
         indi->actTimeConstMs[act] = (uint8_t) constrainf(1e3f      *  1e-4f  *    1000.f     * actRls[act].x[3], 10.f, 200.f);
 
-        if ((actRls[act].x[0] > 0.f) && (actRls[act].x[1] > 0.f)) {
-            indi->actNonlinearity[act] = (uint8_t) 100.f * constrainf(
-                actRls[act].x[0] / (actRls[act].x[0] + actRls[act].x[1]),
-                0.f, 1.f);
-            // todo: transform to match kappa better
-        } else {
-            indi->actNonlinearity[act] = 50;
+        // k = a / (a + b) (todo: match the thrust curve shape better). Clamped to
+        // the range updateLinearization uses. If a or b is not positive, use the
+        // shape of the remaining term: omega ~ d (b <= 0) gives thrust ~ d^2,
+        // k = max; omega ~ sqrt(d) (a <= 0) gives thrust ~ d, k = min. If both are
+        // not positive (or NaN), or with the simple model (b = 0 by construction),
+        // keep the profile's value.
+        const float a = actRls[act].x[0];
+        const float b = actRls[act].x[1];
+        if ((a > 0.f) && (b > 0.f)) {
+            indi->actNonlinearity[act] = (uint8_t) lrintf(100.f * constrainf(a / (a + b),
+                LEARNER_NONLIN_K_MIN, LEARNER_NONLIN_K_MAX));
+        } else if (config->simpleMotorModel) {
+            // keep
+        } else if (a > 0.f) {
+            indi->actNonlinearity[act] = (uint8_t) lrintf(100.f * LEARNER_NONLIN_K_MAX);
+        } else if (b > 0.f) {
+            indi->actNonlinearity[act] = (uint8_t) lrintf(100.f * LEARNER_NONLIN_K_MIN);
         }
 
         actG1linIMU[m].V.X = 0.1f     * 1e-5f * sq(maxOmega) *     1e2f     * fxRls[0].x[m];
