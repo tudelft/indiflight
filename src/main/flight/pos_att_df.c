@@ -64,8 +64,9 @@ void posAttInit_DF(void) {
     for (int i = 0; i < 3; i++) {
         // biquadFilterInit(&dfAccelerationFilter[i], sqrtf(0.5f * 5.0f), 500,
         //     sqrtf(0.5f * 5.0f) / (5.0f - 0.5f), FILTER_BPF, 1.0f);
-        biquadFilterInitLPF(&dfAccelerationFilter[i], 3.0f, 1000);
-        biquadFilterInitLPF(&dfModelSpfFilter[i], 3.0f, 1000);
+        // the period of the position control task (it was 1000 us, which made them 1.5 Hz at 500 Hz)
+        biquadFilterInitLPF(&dfAccelerationFilter[i], 3.0f, 1000000 / POSITION_CONTROL_RATE_HZ);
+        biquadFilterInitLPF(&dfModelSpfFilter[i], 3.0f, 1000000 / POSITION_CONTROL_RATE_HZ);
 //         biquadFilterInitLPF(&rateSpBodyFilter[i], 1.5f, 1000);
     }
     dfFiltersReinit = true;

@@ -182,8 +182,17 @@ void tick(void)
         // run fallback attitude estimator (which also runs the decider)
         getTask(TASK_AHRS)->attribute->taskFunc( currentTimeUs );
 
-        // addition in mockup, just run POS_CTL right after EKF
-        getTask(TASK_POS_CTL)->attribute->taskFunc( currentTimeUs );
+        // addition in mockup: POS_CTL right after the EKF, at its task rate (POSITION_CONTROL_RATE_HZ) as on the FC
+        // (scheduled against the due time, so the mean rate is exact for any EKF rate above it)
+        static timeUs_t posCtlDueUs = 0;
+        const timeDelta_t posCtlPeriodUs = getTask(TASK_POS_CTL)->attribute->desiredPeriodUs;
+        if (cmpTimeUs(currentTimeUs, posCtlDueUs) >= 0) {
+            getTask(TASK_POS_CTL)->attribute->taskFunc( currentTimeUs );
+            posCtlDueUs += posCtlPeriodUs;
+            if (cmpTimeUs(currentTimeUs, posCtlDueUs) >= 0) {
+                posCtlDueUs = currentTimeUs + posCtlPeriodUs; // far behind (start, pause): no burst
+            }
+        }
     }
 
     if (filterInnerLoopShouldRun) {

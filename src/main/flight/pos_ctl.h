@@ -42,6 +42,7 @@ typedef enum {
     POSITION_INTEGRAL_FRAME_NED_HEADING, // NED integrator plus a horizontal heading-frame one (horz_body_i)
 } position_integral_frame_t;
 
+#define POSITION_CONTROL_RATE_HZ 500 // TASK_POS_CTL (tasks.c), also in the MOCKUP (mockup/main.c)
 #define POSITION_DF_MAX_ACT 8 // actuators in the DF thrust model (position_df_k)
 #define POSITION_WAYPOINT_PLAN_COUNT 3 // position_waypoint_plan
 
