@@ -5,7 +5,9 @@ in the order of the `names` passed in. Only these columns are parsed.
 """
 
 import os
+import queue
 import sys
+import threading
 import time
 
 import numpy as np
@@ -16,14 +18,18 @@ class CsvSource:
 
     A new header line (a log with other fields) is handled. With follow=True a regular file is
     read like `tail -f` (stop with Ctrl-C, or after idle_timeout_s without new rows).
+    With pause_s, an empty block is yielded once when no rows came for that long (the log has ended,
+    e.g. at disarm: bbstream_cli just stops writing). A pipe (stdin) is then read by a thread, so a
+    blocking read does not hide the pause.
     """
 
-    def __init__(self, path, names, batch=64, follow=False, idle_timeout_s=None):
+    def __init__(self, path, names, batch=64, follow=False, idle_timeout_s=None, pause_s=None):
         self.path = path
         self.names = list(names)
         self.batch = batch
         self.follow = follow
         self.idle_timeout_s = idle_timeout_s
+        self.pause_s = pause_s
         self.idx = None
 
     def _set_header(self, line):
@@ -38,29 +44,55 @@ class CsvSource:
             return None  # partial line
         return [float(parts[i]) if i >= 0 else np.nan for i in self.idx]
 
+    @staticmethod
+    def _threaded(f):
+        """readline() for a pipe that returns None every 50 ms without data, and '' at EOF."""
+        q = queue.Queue()
+
+        def run():
+            for line in iter(f.readline, ""):
+                q.put(line)
+            q.put("")
+        threading.Thread(target=run, daemon=True).start()
+
+        def readline():
+            try:
+                return q.get(timeout=0.05)
+            except queue.Empty:
+                return None
+        return readline
+
     def __iter__(self):
         f = sys.stdin if self.path == "-" else open(self.path, "r")
+        threaded = self.pause_s is not None and f is sys.stdin
+        readline = self._threaded(f) if threaded else f.readline
         rows = []
         last_data = time.time()
+        paused = True  # nothing to report before the first rows
         pending = ""
         try:
             while True:
-                line = f.readline()
+                line = readline()
                 if not line:
                     if rows:
                         yield np.array(rows)
                         rows = []
-                    if not self.follow:
-                        return
+                    if line == "" and (threaded or not self.follow):
+                        return  # EOF
                     if self.idle_timeout_s is not None and time.time() - last_data > self.idle_timeout_s:
                         return
-                    time.sleep(0.05)
+                    if self.pause_s is not None and not paused and time.time() - last_data > self.pause_s:
+                        paused = True
+                        yield np.empty((0, len(self.names)))
+                    if not threaded:
+                        time.sleep(0.05)
                     continue
                 if not line.endswith("\n"):  # growing file: rest of the line comes later
                     pending += line
                     continue
                 line, pending = pending + line, ""
                 last_data = time.time()
+                paused = False
                 c0 = line.lstrip()[:1]
                 if c0 and not (c0.isdigit() or c0 == "-"):
                     if rows:

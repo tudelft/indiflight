@@ -43,6 +43,8 @@ def main(argv=None):
                    help="With --log: only the samples from START to END s after the first one (e.g. a log without fc_phase)")
     g.add_argument("--follow", action="store_true", help="--csv is a growing file: keep reading (like tail -f)")
     g.add_argument("--idle-timeout", type=float, default=None, help="With --follow: stop after this many seconds without rows")
+    g.add_argument("--post-pause", type=float, default=2., help="--csv: after this many seconds without rows the log "
+                   "has ended (disarm): fit on everything incl. after the final fit ('post', never uplinked). 0: off")
     g.add_argument("--params", metavar="CSV", help="Streaming (--csv): the header values of the streamed log, written by bbstream_cli -H "
                      "(acc_1G etc.). Waited for up to 30 s if it does not exist yet. With --log the log's own header is used")
     g.add_argument("--acc-1g", type=float, default=2048, help="acc_1G if there is no header")
@@ -132,7 +134,7 @@ def main(argv=None):
     def on_result(kind, t, res, ms):
         logger(f"\n[{kind}] t = {t:.2f} s, solved in {ms:.1f} ms\n{res.summary()}")
         fit_id = None
-        if uplink is not None:
+        if uplink is not None and kind in ("final", "end"):  # 'post' (after the final) is only logged
             fit_id = uplink.send(res, final=True)
         line = json.dumps(dict(kind=kind, t=float(t), solve_ms=ms, wall=time.time(), uplink_fit_id=fit_id,
                                **res.to_dict()))
@@ -174,7 +176,7 @@ def main(argv=None):
                 logger(f"WARNING: no header values in {args.params}, using --acc-1g/--high-res")
         units = Units.Units.from_header(params, **fallback)
         source = CsvSource(args.csv, make(units).names, batch=args.batch, follow=args.follow,
-                           idle_timeout_s=args.idle_timeout)
+                           idle_timeout_s=args.idle_timeout, pause_s=args.post_pause or None)
     logger(f"units: {units.describe()}")
 
     #%% make pipeline and feed it blocks
@@ -182,6 +184,9 @@ def main(argv=None):
     t_read = time.perf_counter()
     try:
         for block in source:
+            if len(block) == 0:
+                pipe.pause()
+                continue
             pipe.feed(block)
             if args.once and done["final"]:
                 break

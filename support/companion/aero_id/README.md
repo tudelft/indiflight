@@ -123,6 +123,7 @@ python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc
   The summary on stderr prints the lift terms Cxu (Phi 0,0) and Czu (Phi 2,0) first.
 - **When it fits.**
   - The final fit runs at the falling edge of WAYPOINT_MODE (the `fc_phase` flag): the plan is finished, so the firmware switched the mode off and holds the last waypoint in position mode (`updateWaypointMode()`), or the pilot switched it off earlier (position mode arrests the motion). The pilot then turns the switch off; the mode stays off until the switch is cycled.
+  - After the final fit (the one that is uplinked) the samples keep going in, e.g. the aero waypoint plan that an applied model starts on the FC. When the log ends (a disarmed row, no rows for `--post-pause` seconds, which is what bbstream_cli does at disarm, the end of the stream, or a new log), one more fit on everything is written as `"kind": "post"`. It is never uplinked.
   - Without a trigger, it fits at disarm or at the end of the stream.
 
 | option | default | |
@@ -139,6 +140,7 @@ python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc
 | `--d0` | `auto` | or two angles in rad |
 | `--filter-hz` | 10 | low-pass of all signals |
 | `--uplink TTY` | off | send the final fit to the FC, see "Return path" in `../README.md` |
+| `--post-pause S` | 2 | `--csv`: no rows for S seconds = the log ended: the 'post' fit (on everything, not uplinked). 0: only at a disarmed row or the end of the stream |
 
 **Phases** come from the `fc_phase` log field (`blackbox.c`, `blackboxFcPhase()`) and `tt_active`:
 
@@ -212,7 +214,7 @@ Measured on a PC, with the SIL flights above (70 to 110 s at 250 Hz), through `b
   - On synthetic samples made with the model (regressors written out independently), `global` recovers the wind direction and speed, phi, d0 and Phi; with the exact wind also the actuation. (Noise free, the cost near the optimum is cancellation noise of the Gram matrices, so the joint grid stops at phi 0.324 instead of 0.330, which moves weakly excited servo rate terms by up to 15 %.)
   - `spin` finds the wind from the spin half; `--wind` fixes it, also along a direction 6° off.
   - The ground check and the final-fit trigger, on synthetic phase sequences.
-  - A synthetic flight goes as CSV through the CLI (`--wind 0 3`) and must produce exactly one final fit.
+  - A synthetic flight goes as CSV through the CLI (`--wind 0 3`) and must produce exactly one final fit; with a second waypoint plan after it, a 'post' fit when the pipe pauses.
 - **`test_aero_id.py LOG.BFL --wind 0 3 0`**, on a PC. It needs scipy, `support/LogAnalysis` and indiflight_log_tools, and checks:
   - the filter against scipy `sosfilt` and `Signal.dot()`;
   - the fit at one grid point against a dense weighted lstsq over all samples, with `aero_fit`'s aero regressors;

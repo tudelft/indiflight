@@ -12,7 +12,7 @@ import numpy as np
 from . import units as Units
 from .filters import FilterBank
 from .model import Statistics
-from .phases import PHASES, PhaseTracker
+from .phases import ARMED_BIT, PHASES, PhaseTracker
 
 # filtered channels
 _CH = dict(O=slice(0, 3), acc=slice(3, 6), w=slice(6, 8), d=slice(8, 10), q=slice(10, 14), v=slice(14, 17))
@@ -394,6 +394,9 @@ class Pipeline:
         self.t_prev = None
         self.t_warm = None
         self.final_done = False
+        self.used_at_final = None  # samples of the fitted phases at the final fit
+        self.post_done = False   # the post fit of this log is done
+        self.armed_prev = False
         self.t_last = None
         self.checked = False
         self.rows = 0
@@ -477,11 +480,20 @@ class Pipeline:
             self.est.add(labels[:k], {a: v[:k] for a, v in s.items()})
             self._emit("final", t[trigger])
             self.final_done = True
+            self.used_at_final = self._used()
             self.est.add(labels[k:], {a: v[k:] for a, v in s.items()})
         else:
             self.est.add(labels, s)
         self.rows += n
         self.t_last = t[-1]
+        # disarm in the stream (if the log has disarmed rows at all; else the stream pauses, see pause())
+        if self.tracker.has_fc_phase:
+            armed = (fc_phase.astype(int) & ARMED_BIT) != 0
+            prev = np.concatenate(([self.armed_prev], armed[:-1]))
+            fall = np.flatnonzero(prev & ~armed)
+            self.armed_prev = bool(armed[-1])
+            if len(fall):
+                self._post(t[fall[0]], "disarmed")
 
     def solve(self):
         t0 = time.perf_counter()
@@ -495,8 +507,27 @@ class Pipeline:
             return
         self.on_result(kind, t, res, ms)
 
+    def _used(self):
+        return int(sum(self.est.count[PHASES.index(p)] for p in self.est.cfg.phases))
+
+    def _post(self, t, reason):
+        """After the final fit (which was uplinked) the samples keep coming in; the fit on all of them
+        is 'post', once per log, when it ends (disarm, the stream pauses or ends, a new log). Never uplinked."""
+        after = self._used() - self.used_at_final if self.used_at_final is not None else 0
+        if self.final_done and not self.post_done and after > 0:
+            self.log(f"{reason}: fit on everything, {after} samples after the final fit")
+            self._emit("post", t)
+            self.post_done = True
+
+    def pause(self):
+        """The stream has paused (no rows for a while): the log has ended, most likely at disarm."""
+        if self.t_last is not None:
+            self._post(self.t_last, "stream paused")
+
     def end(self, reason="end of stream"):
         if not self.final_done and self.est.count.sum() > 0:
             self.log(f"{reason}: no fit was triggered, fitting on everything so far")
             self._emit("end", self.t_last)
             self.final_done = True
+        else:
+            self._post(self.t_last, reason)

@@ -227,7 +227,7 @@ def test_ground_check():
           "no trigger" if trig is None else f"at {t[trig]:.3f} s")
 
 
-def synthetic_csv(path, seconds=60., fs=250.):
+def synthetic_csv(path, seconds=60., fs=250., second_plan=False):
     """A synthetic flight in bbstream_cli's CSV columns and raw units (acc_1G 2048, no high resolution)."""
     rng = np.random.default_rng(2)
     n = int(seconds * fs)
@@ -245,6 +245,9 @@ def synthetic_csv(path, seconds=60., fs=250.):
     tt = ((t > 5) & (t < 20)).astype(int)                                 # spin
     phase[(t > 20) & (t < seconds - 8)] |= 1 << 11                        # waypoints
     hover = t > seconds - 8
+    if second_plan:  # a second plan after the final fit (the aero plan of an applied model)
+        phase[(t > seconds - 6) & (t < seconds - 2)] |= 1 << 11
+        hover = (t > seconds - 8) & (t < seconds - 6)
     vel[hover] *= 0.01
     gyro[hover] *= 0.01
     cols = ["loopIteration", "time"] + [f"gyroADCafterRpm[{i}]" for i in range(3)] + \
@@ -279,6 +282,27 @@ def test_live_path():
               ", ".join(kinds))
         print(f"     {seconds:.0f} s of synthetic flight in {dt:.1f} s wall time ({dt / seconds:.3f} s per s of flight, "
               "including the Python start)")
+
+        # samples after the final fit (second plan): 'post' fit when the stream pauses (disarm), not at EOF
+        csv2 = os.path.join(tmp, "flight2.csv")
+        out2 = os.path.join(tmp, "fits2.jsonl")
+        synthetic_csv(csv2, second_plan=True)
+        p = subprocess.Popen([sys.executable, "-m", "aero_id", "--csv", "-", "--out", out2, "--quiet", "--wind", "0", "3",
+                              "--post-pause", "1"], stdin=subprocess.PIPE, env=env, text=True, stderr=subprocess.PIPE)
+        with open(csv2) as f:
+            p.stdin.write(f.read())
+        p.stdin.flush()
+        kinds2 = []
+        for _ in range(600):  # the pipe stays open: only the pause can trigger the post fit
+            time.sleep(0.1)
+            kinds2 = [json.loads(line)["kind"] for line in open(out2)] if os.path.exists(out2) else []
+            if "post" in kinds2:
+                break
+        p.stdin.close()
+        p.wait(timeout=60)
+        kinds2 = [json.loads(line)["kind"] for line in open(out2)]
+        check("live path: 'post' fit on everything when the stream pauses after a second plan",
+              kinds2 == ["final", "post"], ", ".join(kinds2))
 
 
 GOLDEN = ("a50070404d010200341200021e00c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
