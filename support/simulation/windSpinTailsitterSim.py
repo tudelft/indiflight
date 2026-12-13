@@ -80,6 +80,7 @@ if __name__=="__main__":
     parser.add_argument("--switch-transients", required=False, action="store_true", help="Pulse TRAJECTORY_MODE shorter than its engage delay: in the hover before the spin (0.4 s), before the waypoints and after them (--transient-ms), as a 3-way selector passing through it")
     parser.add_argument("--transient-ms", required=False, type=float, default=40., help="Length of the pass-through pulses of --switch-transients")
     parser.add_argument("--waypoints", required=False, action="store_true", help="After the spin, stop it and fly the waypoint plan of pos_ctl.c (WAYPOINT_MODE)")
+    parser.add_argument("--aero-plan", required=False, action="store_true", help="Fly only the aero waypoint plan of pos_ctl.c (positionWaypointsAero: 35 m, fast legs at 25 m/s) after --hover-time, without a companion model: implies --waypoints --spin-dirs none and sets position_waypoint_plan=2")
     parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
     parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6, or pp2.position_max_downwards_accel=1000 for position profile 2. Can be repeated")
     parser.add_argument("--summary-json", required=False, type=str, metavar="FILE", help="Write the analysis results (needs --analyse) as JSON")
@@ -89,6 +90,10 @@ if __name__=="__main__":
     parser.add_argument("--aero-plan-time", required=False, type=float, default=240., help="With --ext-model-after-waypoints: longest time in seconds for the plan after the model")
     parser.add_argument("--analyse", required=False, action="store_true", help="Decode the log afterwards and print the wind estimate (needs indiflight_log_tools, sil only)")
     args = parser.parse_args()
+    if args.aero_plan:
+        args.waypoints = True
+        args.spin_dirs = "none"
+        args.set.append("position_waypoint_plan=2")
 
     if args.sil and args.hil is not None:
         raise ArgumentTypeError("Cannot have both --hil and --sil")
@@ -543,16 +548,23 @@ if __name__=="__main__":
             finite = bool(np.all(np.isfinite(tr[:, 1:])))
             zmax = np.nanmax(wp[:, 3])
             xy_far = np.nanmax(np.hypot(x[:, 0], x[:, 1]))
-            crashed = (not finite) or zmax > -0.2 or xy_far > (250. if aero_on_t is not None else 30.)  # the plan of an applied model spans 200 m
+            aero = aero_on_t is not None or args.aero_plan
+            zmin = np.nanmin(wp[:, 3])
+            # the aero plan spans 200 m at 35 m altitude (heightTolerance 20 m): further or higher is a fly-away
+            crashed = (not finite) or zmax > -0.2 or xy_far > (250. if aero else 30.) or (aero and -zmin > 60.)
             summary.update(crashed=bool(crashed), min_height_m=float(-zmax), max_dist_from_origin_m=float(xy_far),
                            plan_finished=waypoints_done_t is not None,
                            plan_time_s=float(waypoints_done_t - t_waypoints) if waypoints_done_t is not None else None,
                            flight_time_s=float(wp[-1, 0] - wp[0, 0]))
-            print(f"crashed: {crashed} (finite {finite}, lowest point {-zmax:.2f} m above ground, farthest from origin {xy_far:.1f} m)")
+            print(f"crashed: {crashed} (finite {finite}, lowest point {-zmax:.2f} m above ground, highest {-zmin:.1f} m, farthest from origin {xy_far:.1f} m)")
             print(f"flight time {wp[-1, 0] - wp[0, 0]:.1f} s, plan finished: {waypoints_done_t is not None}")
             speed = np.hypot(v[:, 0], v[:, 1])
             fast = speed > 6.
             summary.update(max_ground_speed=float(speed.max()), max_airspeed=float(np.linalg.norm(va, axis=1).max()))
+            air = np.linalg.norm(va, axis=1)
+            t_fast_air = float(np.sum(np.diff(wp[:, 0])[air[:-1] > 18.]))
+            summary.update(time_airspeed_above_18_s=t_fast_air)
+            print(f"airspeed above 18 m/s for {t_fast_air:.1f} s")
             print(f"max ground speed {speed.max():.1f} m/s, max airspeed {np.linalg.norm(va, axis=1).max():.1f} m/s, altitude {-x[:, 2].min():.2f}..{-x[:, 2].max():.2f} m")
             if np.any(fast):
                 brg = np.degrees(np.arctan2(v[fast, 1], v[fast, 0])) % 360.

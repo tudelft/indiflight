@@ -316,7 +316,8 @@ Waypoint mode specifics: the plan is the `positionWaypoints[]` table in
 `flight/pos_ctl.c`, or `positionWaypointsLong[]` (legs (-5,-5) to (+5,+5), fast
 legs at 5 m/s) with `position_waypoint_plan = 1`, or `positionWaypointsAero[]` (35 m absolute altitude,
 long legs, never turned into the wind; also started by an applied companion model, see ext_model)
-with `2`; latched when a plan starts (`positionWaypointPlans[]` holds each plan's count and flags). The plan
+with `2`; latched when a plan starts (`positionWaypointPlans[]` holds each plan's count and flags). The SIL flies the aero plan alone (no spin, no companion) with
+`windSpinTailsitterSim.py --aero-plan` (fails if it flies more than 250 m away or above 60 m). The plan
 is relative: when a new plan starts (not resumed), its first waypoint is put at the
 current position and altitude (`waypointOrigin`, latched in the first loop that is armed
 and not holding idle before a throw), the others keep their offset to it; the into-wind
