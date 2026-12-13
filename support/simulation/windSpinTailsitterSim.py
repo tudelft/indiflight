@@ -85,6 +85,8 @@ if __name__=="__main__":
     parser.add_argument("--summary-json", required=False, type=str, metavar="FILE", help="Write the analysis results (needs --analyse) as JSON")
     parser.add_argument("--ext-model", required=False, type=str, metavar="FITS.jsonl", help="Send the last fit of this aero_id output to the FC as the companion would (uplink on the blackbox RX, flight/ext_model.c; sil only). Set ext_model_mode with --set")
     parser.add_argument("--ext-model-at", required=False, type=float, default=None, metavar="S", help="Sim time to start sending the --ext-model fit (default: when the waypoints start)")
+    parser.add_argument("--ext-model-after-waypoints", required=False, type=float, default=None, metavar="S", help="Send the --ext-model fit S seconds after the waypoint plan finished (as the companion after its final fit), then keep flying the plan the applied model starts (ext_model_waypoints) until it is finished, at most --aero-plan-time")
+    parser.add_argument("--aero-plan-time", required=False, type=float, default=240., help="With --ext-model-after-waypoints: longest time in seconds for the plan after the model")
     parser.add_argument("--analyse", required=False, action="store_true", help="Decode the log afterwards and print the wind estimate (needs indiflight_log_tools, sil only)")
     args = parser.parse_args()
 
@@ -274,9 +276,13 @@ if __name__=="__main__":
         if sil is None:
             raise ArgumentTypeError("--waypoints only works for SIL")
         T = t_spin_end + 2. + args.waypoint_time
+        if args.ext_model_after_waypoints is not None:
+            T += args.ext_model_after_waypoints + args.aero_plan_time
     t_waypoints = t_spin_end + 2. # s
     waypoints_on = False
     waypoints_done_t = None
+    aero_on_t = None    # --ext-model-after-waypoints: WAYPOINT_MODE on again (the plan of the applied model)
+    aero_done_t = None
     traj_on_t = None    # --trajectory-mode: TRAJECTORY_MODE switched on
     traj_done_t = None  # the firmware switched it off (sequence done), or we did
     pulses = []         # --switch-transients: (t_on, t_off) of the pass-through pulses
@@ -310,10 +316,14 @@ if __name__=="__main__":
         lib.extModelMockupRx.argtypes = [ct.c_char_p, ct.c_int]
         lib.extModelId.restype = ct.c_uint16
         lib.extModelStatus.restype = ct.c_int
-        ext = dict(fit_id=fit_id, packets=packets, at=args.ext_model_at if args.ext_model_at is not None else t_waypoints,
+        ext_at = args.ext_model_at if args.ext_model_at is not None else t_waypoints
+        if args.ext_model_after_waypoints is not None:
+            ext_at = np.inf  # set when the waypoints are finished
+        ext = dict(fit_id=fit_id, packets=packets, at=ext_at,
                    next_t=None, k=0, sends=0, ack_t=None, status=None, last=(None, None), events=[])
         print(f"ext model: fit {fit_id} ({rec.get('kind')} at t = {rec.get('t', 0):.1f} s of {args.ext_model}), "
-              f"{len(packets)} packets, sent from t = {ext['at']:.1f} s")
+              f"{len(packets)} packets, sent from t = {ext['at']:.1f} s" if np.isfinite(ext['at']) else
+              f"{len(packets)} packets, sent {args.ext_model_after_waypoints:.1f} s after the waypoints")
     print(f"Wind {w} m/s, from {wind_from:.1f} deg; spin {2.*np.pi/spin_rate:.1f} s/rev, {args.spin_revs} revs per direction {spin_dirs}")
     for i in tqdm(range(int(T / dt)), target_looptime=dt_rt):
         if args.learn and sim.t > 3.0:
@@ -398,10 +408,22 @@ if __name__=="__main__":
                     and not (sil.mockup.flightModeFlags.value & flightModeFlags.WAYPOINT_MODE):
                 waypoints_done_t = sim.t # firmware switches the mode off when the plan is finished
                 print(f"\nt={sim.t:.1f}s: waypoints finished")
+                if ext is not None and args.ext_model_after_waypoints is not None:
+                    ext["at"] = sim.t + args.ext_model_after_waypoints
                 if args.switch_transients:
                     # selector WAYPOINT -> OFF passes TRAJECTORY
                     pulse_due.append((sim.t + 1., args.transient_ms * 1e-3))
-            if waypoints_done_t is not None and sim.t > waypoints_done_t + 3.:
+            if waypoints_done_t is not None and args.ext_model_after_waypoints is not None and i % 800 == 0:
+                fw_wp = bool(sil.mockup.flightModeFlags.value & flightModeFlags.WAYPOINT_MODE)
+                if aero_on_t is None and fw_wp:
+                    aero_on_t = sim.t
+                    print(f"\nt={sim.t:.1f}s: waypoints on again (plan of the applied model)")
+                elif aero_on_t is not None and aero_done_t is None and not fw_wp:
+                    aero_done_t = sim.t
+                    print(f"\nt={sim.t:.1f}s: plan of the applied model finished")
+            if waypoints_done_t is not None and sim.t > waypoints_done_t + 3. \
+                    and (args.ext_model_after_waypoints is None or ext is None
+                         or (aero_done_t is not None and sim.t > aero_done_t + 3.)):
                 break
             if not np.all(np.isfinite(tail.xI)):
                 print(f"\nt={sim.t:.1f}s: state is NaN, stopping")
@@ -414,6 +436,7 @@ if __name__=="__main__":
 
     #%% analysis
     summary = {"wind_ned": [float(x) for x in w], "wind_from_deg": float(wind_from), "learn": bool(args.learn),
+               "waypoints_done_t": waypoints_done_t, "aero_plan_on_t": aero_on_t, "aero_plan_done_t": aero_done_t,
                "settings": list(args.set), "waypoints": bool(args.waypoints)}
     log_df = None  # the decoded log, only with --analyse
     if args.analyse and sil is not None and not args.no_sil_log:
@@ -520,7 +543,7 @@ if __name__=="__main__":
             finite = bool(np.all(np.isfinite(tr[:, 1:])))
             zmax = np.nanmax(wp[:, 3])
             xy_far = np.nanmax(np.hypot(x[:, 0], x[:, 1]))
-            crashed = (not finite) or zmax > -0.2 or xy_far > 30.
+            crashed = (not finite) or zmax > -0.2 or xy_far > (250. if aero_on_t is not None else 30.)  # the plan of an applied model spans 200 m
             summary.update(crashed=bool(crashed), min_height_m=float(-zmax), max_dist_from_origin_m=float(xy_far),
                            plan_finished=waypoints_done_t is not None,
                            plan_time_s=float(waypoints_done_t - t_waypoints) if waypoints_done_t is not None else None,

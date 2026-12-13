@@ -203,6 +203,16 @@ armed, and not during the learner query, the catapult launch or the throw idle h
   Phi[0][0] >= Phi[1][1]. The parser task is `TASK_EXT_MODEL`;
 the MOCKUP runs it from `tick()` and takes bytes through `extModelMockupRx()`
 (`windSpinTailsitterSim.py --ext-model fits.jsonl`).
+SIL of the whole sequence (fit from a first flight, sent 3 s after the plan of the second one, DF
+switch, aero plan; without `--throw --learn`, whose plan does not finish in the SIL):
+
+```sh
+python support/companion/aero_id/sim_aero_id.py --winds "0,3,0" --out obj/sim_dfswitch   # -> w0_3_0/fits.jsonl
+cd obj/sim_dfswitch/flight2 && python ../../../support/simulation/windSpinTailsitterSim.py \
+    --sil ../../main/indiflight_MOCKUP.so --sil-profile-txt ../../../configs/profiles/DarkO_TTH_Opti.txt \
+    --hover-time 20 --no-vis --no-real-time --waypoints --wind 0 3 0 --waypoint-time 180 \
+    --ext-model ../w0_3_0/fits.jsonl --ext-model-after-waypoints 3 --set ext_model_mode=2
+```
 
 ## Adding or modifying a blackbox log signal
 
