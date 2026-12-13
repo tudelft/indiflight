@@ -54,7 +54,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 10);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 11);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -79,6 +79,7 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->integral_frame = POSITION_INTEGRAL_FRAME_BODY;
         p->waypoint_plan = 0;
         p->vel_ramp = 0;
+        p->turn_min_v = 0;
         // DF model of the DarkO (was hardcoded in pos_att_df.c): PHI / 0.7 kg, k = 1.413e-6 / 0.7 kg on motors 0 and 1
         for (int j = 0; j < 9; j++) {
             p->df_phi[j] = 0;
@@ -533,6 +534,7 @@ void initPositionRuntime(void) {
     posRuntime.integral_frame = frame;
     posRuntime.waypoint_plan = p->waypoint_plan;
     posRuntime.vel_ramp = p->vel_ramp * 0.01f;
+    posRuntime.turn_min_v = p->turn_min_v * 0.01f;
     for (int j = 0; j < 9; j++) {
         posRuntime.df_phi[j / 3][j % 3] = p->df_phi[j] * 1e-4f;
     }
@@ -933,6 +935,8 @@ void updatePosCtl(timeUs_t current) {
     }
 }
 
+static void posTurnKeepSpeed(const fp_vector_t *posError);
+
 void posGetVelSpNedFromPosSp(void) {
     // precalculations
     const positionGains_t *gains = posGains();
@@ -961,6 +965,111 @@ void posGetVelSpNedFromPosSp(void) {
     if (waypointVelocityLimit > 0.f) {
         VEC3_CONSTRAIN_XY_LENGTH(posSpNed.vel, waypointVelocityLimit);
     }
+
+    posTurnKeepSpeed(&posError);
+}
+
+// position_turn_min_speed: turn instead of braking in forward flight.
+// The velocity loop treats a new direction of the setpoint like any other velocity error, so a
+// waypoint at 90 deg to the flight path asks for as much deceleration along the path as lateral
+// acceleration (and both share position_max_horizontal_accel): a winged craft loses its speed in
+// the turn. Above turn_min_v ground speed, the horizontal setpoint is rewritten in the course
+// frame of the velocity estimate (t along, n to the right):
+// - along t: not below the current speed while the setpoint is off course; blended linearly to the
+//   commanded value as the course error goes from POS_TURN_ALIGN_DEG to 0. So the craft slows down
+//   (to a slower leg, or to a waypoint to hold) only once it points the right way.
+//   Exception: if the position setpoint lies inside the circle the craft can turn at this speed, it
+//   would be orbited forever (the waypoint tolerance is smaller than the turn radius). The speed kept
+//   is then limited to the one whose turn circle (at POS_TURN_ACC_FRACTION * horz_max_a) passes
+//   through the setpoint, V^2 = a * d / (2 |sin(course error)|), so the craft slows down as much as
+//   needed to make the turn, and no more. That assumes the craft flies the lateral acceleration; if
+//   it doesn't (the DF SIL flies about a quarter of it), it still orbits. So once the course has
+//   turned more than POS_TURN_ORBIT_DEG towards the same setpoint, the speed is no longer kept
+//   (normal velocity control, which brakes) until the position setpoint moves.
+// - along n: the lateral part of the setpoint, with the course error clamped to 90 deg (a setpoint
+//   behind the craft is a turn, not a stop) and at least the current speed, so the turn is flown at
+//   the lateral acceleration limit (turn rate = position_max_horizontal_accel / speed).
+// The turn direction is latched while the setpoint is more than POS_TURN_LATCH_DEG off course, so
+// it doesn't flip near 180 deg. Ground speed, not airspeed: turning downwind at constant ground
+// speed still loses airspeed. Not applied to arrest motion, stick control or the trajectory tracker.
+#define POS_TURN_ALIGN_DEG 30.f
+#define POS_TURN_LATCH_DEG 150.f
+#define POS_TURN_HYSTERESIS 1.f // m/s below turn_min_v to leave the turn mode
+#define POS_TURN_ACC_FRACTION 0.5f // of horz_max_a, lateral acceleration assumed for the turn circle
+#define POS_TURN_ORBIT_DEG 270.f
+static void posTurnKeepSpeed(const fp_vector_t *posError)
+{
+    static bool active = false;
+    static float turnDir = 0.f; // +1 right, -1 left, 0 not latched
+    static float turned = 0.f;  // rad, course change while active, since the setpoint last moved
+    static float coursePrev;
+    static bool orbiting = false;
+    static float spNorthPrev, spEastPrev;
+
+    if ((fabsf(posSpNed.pos.V.X - spNorthPrev) > 0.01f) || (fabsf(posSpNed.pos.V.Y - spEastPrev) > 0.01f)) {
+        spNorthPrev = posSpNed.pos.V.X;
+        spEastPrev = posSpNed.pos.V.Y;
+        turned = 0.f;
+        orbiting = false;
+    }
+
+    const float speed = VEC3_XY_LENGTH(velEstNed);
+    const float vMin = posRuntime.turn_min_v;
+    const bool wasActive = active;
+    active = (vMin > 0.f) && ARMING_FLAG(ARMED)
+        && (speed > (active ? (vMin - POS_TURN_HYSTERESIS) : vMin));
+    const float spSpeed = VEC3_XY_LENGTH(posSpNed.vel);
+    if (!active || (spSpeed < 1e-3f)) {
+        active = false;
+        turnDir = 0.f;
+        turned = 0.f;
+        return;
+    }
+
+    const float course = atan2_approx(velEstNed.V.Y, velEstNed.V.X);
+    if (wasActive) {
+        float dCourse = course - coursePrev;
+        dCourse -= (dCourse > M_PIf) ? 2.f * M_PIf : ((dCourse < -M_PIf) ? -2.f * M_PIf : 0.f);
+        turned += dCourse;
+    }
+    coursePrev = course;
+    if (fabsf(turned) > DEGREES_TO_RADIANS(POS_TURN_ORBIT_DEG)) {
+        orbiting = true;
+    }
+    if (orbiting) {
+        return;
+    }
+
+    // course frame: t along the ground velocity, n = t turned 90 deg right (NED)
+    const float tX = velEstNed.V.X / speed;
+    const float tY = velEstNed.V.Y / speed;
+    const float spAlong = posSpNed.vel.V.X * tX + posSpNed.vel.V.Y * tY;
+    const float spRight = -posSpNed.vel.V.X * tY + posSpNed.vel.V.Y * tX;
+    const float courseError = atan2_approx(spRight, spAlong); // rad, positive: setpoint to the right
+
+    if ((turnDir == 0.f) || (fabsf(courseError) < DEGREES_TO_RADIANS(POS_TURN_LATCH_DEG))) {
+        turnDir = (courseError >= 0.f) ? 1.f : -1.f;
+    }
+    float error = turnDir * courseError; // in the turn direction, [0, 2 pi)
+    if (error < 0.f) {
+        error += 2.f * M_PIf;
+    }
+    const float errorClamped = MIN(error, 0.5f * M_PIf);
+
+    // fastest speed at which the turn circle still reaches the position setpoint
+    const float distance = hypotf(posError->V.X, posError->V.Y);
+    const float sinError = fabsf(sin_approx(error));
+    const float reachSq = POS_TURN_ACC_FRACTION * posLimits()->horz_max_a * distance;
+    const float keep = (2.f * sq(speed) * sinError > reachSq) ? sqrtf(reachSq / (2.f * sinError)) : speed;
+
+    const float commanded = MIN(speed, spSpeed);
+    const float offCourse = constrainf(error / DEGREES_TO_RADIANS(POS_TURN_ALIGN_DEG), 0.f, 1.f);
+    const float along = MAX(spSpeed * cos_approx(errorClamped),
+                            commanded + MAX(keep - commanded, 0.f) * offCourse);
+    const float right = turnDir * MAX(spSpeed, speed) * sin_approx(errorClamped);
+
+    posSpNed.vel.V.X = along * tX - right * tY;
+    posSpNed.vel.V.Y = along * tY + right * tX;
 }
 
 void posGetVelSpNedFromSticks(void) {

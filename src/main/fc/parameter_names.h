@@ -210,6 +210,7 @@
 #define PARAM_NAME_POSITION_INTEGRAL_FRAME "position_integral_frame"
 #define PARAM_NAME_POSITION_WAYPOINT_PLAN "position_waypoint_plan"
 #define PARAM_NAME_POSITION_VELOCITY_RAMP "position_velocity_ramp"
+#define PARAM_NAME_POSITION_TURN_MIN_SPEED "position_turn_min_speed"
 #define PARAM_NAME_POSITION_DF_PHI "position_df_phi"
 #define PARAM_NAME_POSITION_DF_K "position_df_k"
 #define PARAM_NAME_POSITION_DF_MAX_HORIZONTAL_SPEED "position_df_max_horizontal_speed"

@@ -451,6 +451,7 @@ set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY   # BODY: integral in the tilted hover frame, as before 2026-12. NED: in NED, NED_HEADING: plus heading frame (position_horizontal_body_i); kept through the trajectory tracker. Off with DF
 set position_waypoint_plan = 0   # 0: legs (-4.5,-4.5 to +4,+4), 12 m, fast legs at 10 m/s; 1: longer legs (-5,-5 to +5,+5), fast legs at 5 m/s; 2: aero plan, 35 m altitude, long legs (pos_ctl.c)
 set position_velocity_ramp = 0   # cm/s/s rate limit of the velocity setpoint, 0 = off (slowing down is not limited)
+set position_turn_min_speed = 0   # cm/s, above this ground speed a waypoint change is flown as a turn at constant speed (no braking until on course), 0 = off. Off for the 12 m legs (turn radius v^2/position_max_horizontal_accel); about 800 for long legs
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
@@ -505,6 +506,7 @@ set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY
 set position_waypoint_plan = 0
 set position_velocity_ramp = 0
+set position_turn_min_speed = 0
 set position_max_upwards_speed = 100
 set position_max_downwards_speed = 100
 set position_max_upwards_accel = 2500

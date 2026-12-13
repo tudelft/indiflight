@@ -75,6 +75,7 @@ typedef struct positionProfile_s {
     uint8_t integral_frame;        // position_integral_frame_t
     uint8_t waypoint_plan;         // 0: positionWaypoints, 1: positionWaypointsLong, 2: positionWaypointsAero (pos_ctl.c), latched when a plan starts
     uint16_t vel_ramp;             // cm/s/s, rate limit of the velocity setpoint of the position loop, 0 = off (pos_ctl.c, posRampVelSp)
+    uint16_t turn_min_v;           // cm/s, above this ground speed a change of course is flown as a turn at constant speed, 0 = off (pos_ctl.c, posTurnKeepSpeed)
     // DF craft model (pos_att_df.c), per mass, so the absolute mass is not needed:
     int16_t df_phi[9];                     // 1/m * 1e4: aero model, row major 3x3 in the hover frame (spf = -|v| * PHI * v_body)
     uint16_t df_k[POSITION_DF_MAX_ACT];    // (m/s^2)/(rad/s)^2 * 1e9: thrust per omega^2 of each actuator along -z of the hover frame, 0 = not a thrust source. Set by the learner
@@ -133,6 +134,7 @@ typedef struct positionRuntime_s {
     position_integral_frame_t integral_frame;
     uint8_t waypoint_plan;
     float vel_ramp; // m/s/s, 0 = off
+    float turn_min_v; // m/s, 0 = off
     float df_phi[3][3]; // 1/m
     float df_k[POSITION_DF_MAX_ACT]; // (m/s^2)/(rad/s)^2
     float vert_i; // m/s/s per m/s * s
