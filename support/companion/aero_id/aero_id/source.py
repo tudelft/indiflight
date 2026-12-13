@@ -46,20 +46,31 @@ class CsvSource:
 
     @staticmethod
     def _threaded(f):
-        """readline() for a pipe that returns None every 50 ms without data, and '' at EOF."""
+        """readline() for a pipe that returns None every 50 ms without data, and '' at EOF.
+
+        The thread only reads lines into a queue; parsing and fitting stay in the main thread. An
+        exception while reading is raised in the main thread (as without the thread), not lost. The
+        queue is unbounded: while a fit runs, the lines collect here instead of in the 64 kB pipe
+        buffer, where bbstream_cli would block on a full pipe."""
         q = queue.Queue()
 
         def run():
-            for line in iter(f.readline, ""):
-                q.put(line)
-            q.put("")
+            try:
+                for line in iter(f.readline, ""):
+                    q.put(line)
+                q.put("")
+            except BaseException as e:  # noqa: B036 - handed to the main thread
+                q.put(e)
         threading.Thread(target=run, daemon=True).start()
 
         def readline():
             try:
-                return q.get(timeout=0.05)
+                item = q.get(timeout=0.05)
             except queue.Empty:
                 return None
+            if isinstance(item, BaseException):
+                raise item
+            return item
         return readline
 
     def __iter__(self):
