@@ -165,14 +165,24 @@ static bool spfDFT(
     fp_vector_t v_phi = *v_I;
     rotate_vector_with_quaternion(&v_phi, &q_phi_inv);
 
+    // With w = Ry(theta)^T v_phi and f' = Ry(theta)^T f_phi_r (both linear in cos, sin theta), the
+    // model f' = -V PHI w + AX T requires f' + V PHI w parallel to AX in x-z:
+    //     AX.x (f' + V PHI w).z - AX.z (f' + V PHI w).x = 0
+    // which stays linear in cos and sin theta with the x-z coupling PHI[0][2], PHI[2][0] (Czu). The x-y
+    // and y-z couplings would add a constant term; x-y is 0 in the lift frame, and y-z (PHI[1][2],
+    // Czv) only enters with AX.x, which is 0 here, and in T below.
     float V = sqrtf(sq(v_I->V.X) + sq(v_I->V.Y) + sq(v_I->V.Z));
     theta_cos_terms  = - V * PHI[0][0] * AX->V.Z * v_phi.V.X;
     theta_cos_terms +=   V * PHI[2][2] * AX->V.X * v_phi.V.Z;
+    theta_cos_terms +=   V * PHI[2][0] * AX->V.X * v_phi.V.X;
+    theta_cos_terms += - V * PHI[0][2] * AX->V.Z * v_phi.V.Z;
     theta_cos_terms +=   AX->V.X * f_phi_r.V.Z;
     theta_cos_terms += - AX->V.Z * f_phi_r.V.X;
 
     theta_sin_terms  =   V * PHI[0][0] * AX->V.Z * v_phi.V.Z;
     theta_sin_terms +=   V * PHI[2][2] * AX->V.X * v_phi.V.X;
+    theta_sin_terms += - V * PHI[2][0] * AX->V.X * v_phi.V.Z;
+    theta_sin_terms += - V * PHI[0][2] * AX->V.Z * v_phi.V.X;
     theta_sin_terms +=   AX->V.X * f_phi_r.V.X;
     theta_sin_terms +=   AX->V.Z * f_phi_r.V.Z;
 
@@ -197,6 +207,8 @@ static bool spfDFT(
     cTheta_r = cos_approx(theta_r);
     *T_r  =   V * PHI[2][2] * v_phi.V.X   * sTheta_r;
     *T_r +=   V * PHI[2][2] * v_phi.V.Z   * cTheta_r;
+    *T_r +=   V * PHI[2][0] * (v_phi.V.X * cTheta_r - v_phi.V.Z * sTheta_r);
+    *T_r +=   V * PHI[2][1] * v_phi.V.Y;
     *T_r +=                   f_phi_r.V.X * sTheta_r;
     *T_r +=                   f_phi_r.V.Z * cTheta_r;
     *T_r /= AX->V.Z;
