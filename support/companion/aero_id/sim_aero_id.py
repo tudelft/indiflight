@@ -32,9 +32,9 @@ from blackbox_packets import PAYLOAD_MAX, encode_packet  # noqa: E402
 # the simulated craft, support/simulation/windSpinTailsitterSim.py (keep in sync)
 TRUE_PHI = 3.297e-1
 TRUE_PHI_MATRIX = np.array([
-    [+3.106e-01, 0, +4.148e-02, 0, -1.613e-04, 0],
+    [+9.550e-02, 0, +7.800e-03, 0, -1.613e-04, 0],
     [0, +3.603e-02, 0, +1.355e-03, 0, -3.538e-03],
-    [+4.148e-02, 0, +4.465e-02, 0, +1.951e-04, 0],
+    [+7.800e-03, 0, +1.400e-02, 0, +1.951e-04, 0],
     [0, +1.355e-03, 0, +8.290e-04, 0, +7.494e-04],
     [-1.613e-04, 0, +1.951e-04, 0, +4.093e-04, 0],
     [0, -3.538e-03, 0, +7.494e-04, 0, +2.790e-03]])

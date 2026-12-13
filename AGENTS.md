@@ -78,7 +78,9 @@ attitude/thrust/rate setpoints is selected per position profile with
   profile, per mass: `position_df_phi` (aero, 0 = none) and `position_df_k`
   (thrust per omega^2 per actuator, set by the learner from the spf RLS in
   `updateLearnedParameters()`). Defaults are the old DarkO values. Default
-  mapping with `INDI_IS_TAILSITTER` or `LEARNER_IS_TAILSITTER`.
+  mapping with `INDI_IS_TAILSITTER` or `LEARNER_IS_TAILSITTER`. DF ignores the
+  axial force `Phi[2][2]` (Czw), also the companion's: it is not identifiable in
+  flight. No controller uses Czw; the tailsitter sims use 0.014 (outdoor fits).
 
 The integral of the velocity error (`posIntegralAccNed()`) is shared by
 `posGetAccSpNed()` and the trajectory tracker (also in spin mode); the tracker

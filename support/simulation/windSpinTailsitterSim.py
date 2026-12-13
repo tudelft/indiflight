@@ -161,11 +161,16 @@ if __name__=="__main__":
     # cddd = np.array([         0,          0,          0,          0,          0,          0], dtype=np.float32)
 
     # with d0 for all, but cmww=0, seems to be better
+    # Cxu, Czu and Czw (x-z block) from the outdoor flights instead (aeroIdTwoLogs.py, 2026-12-04
+    # flight 2 + 2026-10-30 forward flight, pitot wind). The fit above had Cxu +3.106e-01,
+    # Czu +4.148e-02, Czw +4.465e-02: CLa about 6.4/rad on the 0.49 m x 0.135 m wing, above 2 pi.
+    # Czw (axial force, along the rotor axis) is hardly identifiable in flight (same direction as the
+    # thrust loss with axial inflow); the controllers don't use it (pos_att_df.c)
     phi = 3.297e-1
     Phi = np.array([
-        [+3.106e-01,          0, +4.148e-02,          0, -1.613e-04,          0],
+        [+9.550e-02,          0, +7.800e-03,          0, -1.613e-04,          0],
         [         0, +3.603e-02,          0, +1.355e-03,          0, -3.538e-03],
-        [+4.148e-02,          0, +4.465e-02,          0, +1.951e-04,          0],
+        [+7.800e-03,          0, +1.400e-02,          0, +1.951e-04,          0],
         [         0, +1.355e-03,          0, +8.290e-04,          0, +7.494e-04],
         [-1.613e-04,          0, +1.951e-04,          0, +4.093e-04,          0],
         [         0, -3.538e-03,          0, +7.494e-04,          0, +2.790e-03],

@@ -84,7 +84,7 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
             p->df_phi[j] = 0;
         }
         p->df_phi[0] = 4429; // 0.31 / 0.7
-        p->df_phi[8] = 664;  // 0.0465 / 0.7
+        p->df_phi[8] = 664;  // 0.0465 / 0.7, ignored: DF uses no axial force (Czw)
         for (int j = 0; j < POSITION_DF_MAX_ACT; j++) {
             p->df_k[j] = 0;
         }

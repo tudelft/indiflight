@@ -136,8 +136,9 @@ static bool modelInBounds(const float *p)
             return false;
         }
     }
-    // Phi: damping diagonal >= 0, everything bounded (DarkO: Cxu 0.31, Cnr 2.8e-3)
-    const int diag[] = { EXT_MODEL_P_CXU, EXT_MODEL_P_CYV, EXT_MODEL_P_CZW, EXT_MODEL_P_CLP, EXT_MODEL_P_CMQ, EXT_MODEL_P_CNR };
+    // Phi: damping diagonal >= 0, everything bounded (DarkO: Cxu 0.31, Cnr 2.8e-3). Not Czw: no
+    // controller uses it (pos_att_df.c), so its sign must not reject the model
+    const int diag[] = { EXT_MODEL_P_CXU, EXT_MODEL_P_CYV, EXT_MODEL_P_CLP, EXT_MODEL_P_CMQ, EXT_MODEL_P_CNR };
     for (unsigned i = 0; i < ARRAYLEN(diag); i++) {
         if (!inRange(p[diag[i]], 0.f, 10.f)) {
             return false;

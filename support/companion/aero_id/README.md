@@ -232,7 +232,7 @@ the simulated craft.
 
 **What runs.**
 - The DarkO SIL flies `windSpinTailsitterSim.py ... --waypoints`. Its blackbox log is cut into the serial packets of `blackbox_serial_packets`, decoded by `bbstream_cli` and piped into aero_id, as on the companion.
-- The final fit is compared with the simulated `TailsitterPhi`: phi 0.330, Cxu 0.3106, Czu 0.04148, d0 (−0.362, −0.154), lift direction 0°.
+- The final fit is compared with the simulated `TailsitterPhi`: phi 0.330, Cxu 0.0955, Czu 0.0078 (until 2026-12: 0.3106, 0.04148), d0 (−0.362, −0.154), lift direction 0°.
 
 **Results (2026-12-01):**
 - **`direction` (default):** with a spin it is as accurate as `global` (Cxu −0.8 to −2.1 %, onboard direction within 0.2°) and takes 0.16 to 0.24 s after the flight instead of 1.7 to 3.8 s. Without a spin it is `global`.

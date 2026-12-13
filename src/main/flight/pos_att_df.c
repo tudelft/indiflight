@@ -9,6 +9,9 @@
  * are actuators 0 and 1), and the aero terms use the airspeed with its wind instead
  * of the ground speed. With ext_model_switch_df, pos_ctl.c switches to this mapping
  * while the model is applied.
+ * The axial force PHI[2][2] (Czw, along the rotor axis) is not used, from the profile nor
+ * from the companion: it is hardly identifiable in flight (same direction as the thrust loss
+ * with axial inflow, which the model doesn't have), and the incremental term carries it.
  * PHI may couple u and v (Cyu, PHI 0,1), which the inversion cannot handle: it works
  * in the lift frame, the body turned about z so that this coupling vanishes
  * (dfLiftFrame()).
@@ -319,6 +322,8 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
         }
     }
 #endif
+    // no axial force (Czw): not identifiable in flight, see the top of this file
+    PHIB[2][2] = 0.f;
     const float* omega = indiRun.omega; // just use indiRun.omega
     const int n = MIN(indiRun.actNum, POSITION_DF_MAX_ACT);
 
