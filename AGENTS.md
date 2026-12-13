@@ -179,9 +179,28 @@ format is in `ext_model.h` and `support/companion/aero_id/aero_id/uplink.py`: ch
 and regenerate the golden vector, which is in both `src/test/unit/ext_model_unittest.cc` and
 `aero_id/selftest.py`. A new layout gets a new `EXT_MODEL_LAYOUT` number. The setting is
 `ext_model_mode` (`PG_EXT_MODEL_CONFIG`, 0 off, 1 shadow, 2 apply). The ack goes into the blackbox
-fields `ext_model_id` and `ext_model_status`. The only consumer is `pos_att_df.c` (it overrides `posRuntime.df_phi`/`df_k` locally), through
-`extModelApplied()`, which returns NULL unless the model is applied: in mode 2, armed, and not during
-the learner query, the catapult launch or the throw idle hold. The parser task is `TASK_EXT_MODEL`;
+fields `ext_model_id` and `ext_model_status`. Layout 2 is layout 1 with Cyu and Czv appended.
+The consumers use `extModelApplied()`, which returns NULL unless the model is applied: in mode 2,
+armed, and not during the learner query, the catapult launch or the throw idle hold. With
+`ext_model_mode = 0` nothing below happens (the behaviour of tag `valkenburg-2026-12-04`).
+- `pos_att_df.c` takes K (and Phi with `ext_model_use_phi`) from the model instead of
+  `posRuntime.df_phi`/`df_k` (overridden locally) and the wind for the airspeed.
+- `ext_model_switch_df`: `posActiveAttitudeMapping()` (`pos_ctl.c`) is DF while the model is applied,
+  whatever `position_attitude_mapping` says (so the integrators are off too). DF starts its 3 Hz
+  filters in steady state when it takes over in flight (also after a profile change).
+- `ext_model_waypoints`: a newly applied fit id starts the aero waypoint plan (`positionWaypointsAero`,
+  also `position_waypoint_plan = 2`): first waypoint at the current north/east, absolute altitude
+  35 m (local NED), never turned into the wind. It starts at once if `WAYPOINT_MODE` is on; if the
+  waypoint switch is still on after the plan before finished, `core.c` switches the mode back on
+  (`posWaypointAeroPlanPending()`; the MOCKUP does it in `pos_ctl.c`); with the switch off it waits
+  for its next rising edge.
+- Lift frame: DF turns Phi about body z so that the x-y coupling (Phi 0,1, Cyu) vanishes and
+  Phi[0][0] is the larger one (`dfLiftFrame()`, as `lift_direction()` in
+  `support/LogAnalysis/aeroModelComparison.py`); the model and the inversion use that frame and the
+  attitude setpoint is turned back by the same angle. Yaw setpoints are taken as yaws of the lift frame
+  (in forward flight that is the flight direction; in hover the body x is psi off), the current yaw
+  is that of the lift frame too. A no-op (psi = 0) for a Phi without Cyu and
+  Phi[0][0] >= Phi[1][1]. The parser task is `TASK_EXT_MODEL`;
 the MOCKUP runs it from `tick()` and takes bytes through `extModelMockupRx()`
 (`windSpinTailsitterSim.py --ext-model fits.jsonl`).
 
@@ -285,7 +304,9 @@ blackbox box field only holds the first 32 boxes, so its switch state is not log
 
 Waypoint mode specifics: the plan is the `positionWaypoints[]` table in
 `flight/pos_ctl.c`, or `positionWaypointsLong[]` (legs (-5,-5) to (+5,+5), fast
-legs at 5 m/s) with `position_waypoint_plan = 1`; latched when a plan starts. The plan
+legs at 5 m/s) with `position_waypoint_plan = 1`, or `positionWaypointsAero[]` (35 m absolute altitude,
+long legs, never turned into the wind; also started by an applied companion model, see ext_model)
+with `2`; latched when a plan starts (`positionWaypointPlans[]` holds each plan's count and flags). The plan
 is relative: when a new plan starts (not resumed), its first waypoint is put at the
 current position and altitude (`waypointOrigin`, latched in the first loop that is armed
 and not holding idle before a throw), the others keep their offset to it; the into-wind

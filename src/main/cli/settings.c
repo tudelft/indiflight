@@ -1446,6 +1446,9 @@ const clivalue_t valueTable[] = {
 #ifdef USE_EXT_MODEL
     // model from the companion on the blackbox port RX: 0 off, 1 shadow (validate and ack only), 2 apply (pos_att_df.c)
     { PARAM_NAME_EXT_MODEL_MODE,            VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 2 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, mode) },
+    { PARAM_NAME_EXT_MODEL_SWITCH_DF,       VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, switch_df) },
+    { PARAM_NAME_EXT_MODEL_WAYPOINTS,       VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, waypoints) },
+    { PARAM_NAME_EXT_MODEL_USE_PHI,         VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, use_phi) },
 #endif
 
 #ifdef USE_LEARNER

@@ -3022,6 +3022,9 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE("ahrs_process_denom", "%d",  ahrsConfig()->ahrs_process_denom);
 #ifdef USE_EXT_MODEL
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_MODE, "%d",  extModelConfig()->mode);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_SWITCH_DF, "%d",  extModelConfig()->switch_df);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_WAYPOINTS, "%d",  extModelConfig()->waypoints);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_USE_PHI, "%d",  extModelConfig()->use_phi);
 #endif
 #ifdef USE_EKF
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EKF_USE_QUAT_MEASUREMENT, "%d",       ekfConfig()->use_quat_measurement);

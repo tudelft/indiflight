@@ -104,15 +104,16 @@ aero_id can send its fit back to the FC. It uses the unused RX line of the black
 - **Wire format.** It is documented in `ext_model.h`:
   - Packets carry flag `0x4000` in `len` and are at most 118 bytes, so they fit the 128-byte UART RX buffer.
   - The payload is `'M' | version | layout | fit_id | chunk | nchunks | data`.
-  - Layout 1 is a 118-byte block in 2 chunks: 28 float32 values (phi, the 12 Phi coefficients, Ce_m and Ce_n, d0, the rotor force constants, mass, inertia and wind), flags and a CRC16.
+  - Layout 2 is a 126-byte block in 2 chunks: 30 float32 values (phi, 12 Phi coefficients, Ce_m and Ce_n, d0, the rotor force constants, mass, inertia, wind, then the Phi couplings Cyu and Czv), flags and a CRC16. Layout 1 (without Cyu, Czv) is no longer accepted.
 - **Checks.** Packet CRC, block CRC, version, layout and length, and finite values within bounds. For example, the Phi diagonal must be ≥ 0 and the thrust must point along −z. The first rejection reason is reported.
 - **Swap.** An accepted block goes into the other half of a double buffer, which then becomes the active one.
 - **`ext_model_mode`:**
   - 0, off (default): the uplink is ignored.
   - 1, shadow: models are validated and acked, but not used.
-  - 2, apply: `pos_att_df.c` (`position_attitude_mapping = DF`) uses the force block of Phi and the thrust constants of rotors 0 and 1 (actuators 0 and 1), both per kg, instead of the profile's `position_df_phi` and `position_df_k` (the learned ones too), and subtracts the wind from the velocity in its aero terms. The profile values are not changed. Layout 1 has no Cyu and Czv, which aero_id fits since 2026-11-30; DF does not use them.
+  - 2, apply: `pos_att_df.c` uses the thrust constants of rotors 0 and 1 (actuators 0 and 1) and, with `ext_model_use_phi = 1`, the force block of Phi (with Cyu and Czv), both per kg, instead of the profile's `position_df_phi` and `position_df_k` (the learned ones too), and subtracts the wind from the velocity in its aero terms. The profile values are not changed. DF turns Phi about body z so that Cyu vanishes (the lift direction) and flies the inversion in that frame.
+  - With `ext_model_switch_df = 1` (default) the position control switches to DF when the model is applied, whatever `position_attitude_mapping` says. With `ext_model_waypoints = 1` (default) the applied model starts the aero waypoint plan (35 m altitude, long legs, from the current position; `pos_ctl.c`).
 - **When the model is used.** Only while armed, and never while the learner query, the catapult launch or the throw idle hold is running. It is dropped at disarm, and nothing is written to the parameter groups or the EEPROM.
-- **Ack.** The blackbox fields `ext_model_id` (the fit id handled last) and `ext_model_status` (0 none, 1 receiving, 2 valid, 3 applied, 16 CRC, 17 format, 18 range). Because the ack travels in the log, it is also recorded there. The header has `ext_model_mode`.
+- **Ack.** The blackbox fields `ext_model_id` (the fit id handled last) and `ext_model_status` (0 none, 1 receiving, 2 valid, 3 applied, 16 CRC, 17 format, 18 range). Because the ack travels in the log, it is also recorded there. The header has `ext_model_mode`, `ext_model_switch_df`, `ext_model_waypoints` and `ext_model_use_phi`.
 
 **Companion side** (`aero_id/aero_id/uplink.py`, `--uplink TTY`):
 - It opens the tty write-only and leaves its settings alone, because bbstream_cli owns the port.

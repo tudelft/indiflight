@@ -56,10 +56,13 @@
 #error "USE_EXT_MODEL needs USE_BLACKBOX (the uplink comes in on the blackbox serial port)"
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(extModelConfig_t, extModelConfig, PG_EXT_MODEL_CONFIG, 0);
+PG_REGISTER_WITH_RESET_TEMPLATE(extModelConfig_t, extModelConfig, PG_EXT_MODEL_CONFIG, 1);
 
 PG_RESET_TEMPLATE(extModelConfig_t, extModelConfig,
     .mode = EXT_MODEL_MODE_OFF,
+    .switch_df = 1,
+    .waypoints = 1,
+    .use_phi = 1,
 );
 
 // --- packet parser ---------------------------------------------------------------------------------
@@ -144,6 +147,9 @@ static bool modelInBounds(const float *p)
         if (!inRange(p[i], -10.f, 10.f)) {
             return false;
         }
+    }
+    if (!inRange(p[EXT_MODEL_P_CYU], -10.f, 10.f) || !inRange(p[EXT_MODEL_P_CZV], -10.f, 10.f)) {
+        return false;
     }
     return inRange(p[EXT_MODEL_P_PHI], 0.f, 5.f)
         && inRange(p[EXT_MODEL_P_CE_M], -1.f, 1.f) && inRange(p[EXT_MODEL_P_CE_N], -1.f, 1.f)

@@ -12,7 +12,7 @@
  *           full. fit_id != 0 names the fit; a new fit_id starts a new block.
  *   block   nparams u16 | float32[nparams] | flags u16 | crc16 u16 (CCITT-FALSE over the bytes before it)
  *
- * Layout 1 (EXT_MODEL_P_*): the fit of aero_id in force/moment units, with the mass and inertia it used,
+ * Layout 2 (EXT_MODEL_P_*): the fit of aero_id in force/moment units, with the mass and inertia it used,
  * so the receiver can form specific values. The FC acks through the blackbox fields ext_model_id (fit_id
  * of the model in use or last accepted) and ext_model_status (extModelStatus_e); the companion resends
  * until it sees the ack.
@@ -52,12 +52,12 @@
 #define EXT_MODEL_PKT_PAYLOAD_MAX   112     // packet <= 118 bytes, below the 128 byte UART RX buffer
 #define EXT_MODEL_MAGIC             'M'
 #define EXT_MODEL_VERSION           1
-#define EXT_MODEL_LAYOUT            1
+#define EXT_MODEL_LAYOUT            2
 #define EXT_MODEL_CHUNK_HEADER      8
 #define EXT_MODEL_CHUNK_DATA        (EXT_MODEL_PKT_PAYLOAD_MAX - EXT_MODEL_CHUNK_HEADER)
 #define EXT_MODEL_MAX_CHUNKS        4
 
-// layout 1: parameter index in the block
+// layout 2: parameter index in the block (layout 1 was the same without CYU, CZV)
 typedef enum {
     EXT_MODEL_P_PHI = 0,        // phi in eta = sqrt(|v|^2 + phi |Omega|^2)
     EXT_MODEL_P_CXU,            // Phi coefficients (aero_fit.PARAM_NAMES order), force/moment units
@@ -87,6 +87,8 @@ typedef enum {
     EXT_MODEL_P_WIND_N,         // wind NED, m/s, where the air moves to
     EXT_MODEL_P_WIND_E,
     EXT_MODEL_P_WIND_D,
+    EXT_MODEL_P_CYU,            // Phi velocity couplings u-v (Phi 0,1) and v-w (Phi 1,2), force units
+    EXT_MODEL_P_CZV,
     EXT_MODEL_N_PARAMS
 } extModelParam_e;
 
@@ -98,7 +100,7 @@ typedef enum {
 typedef enum {
     EXT_MODEL_MODE_OFF = 0,     // the uplink is ignored
     EXT_MODEL_MODE_SHADOW = 1,  // models are validated and acked, but not used
-    EXT_MODEL_MODE_APPLY = 2,   // the controllers use the model (pos_att_df.c)
+    EXT_MODEL_MODE_APPLY = 2,   // the controllers use the model (pos_att_df.c, pos_ctl.c)
 } extModelMode_e;
 
 typedef enum {
@@ -113,6 +115,10 @@ typedef enum {
 
 typedef struct extModelConfig_s {
     uint8_t mode;               // extModelMode_e
+    // what an applied model (mode APPLY) does, see pos_ctl.c and pos_att_df.c:
+    uint8_t switch_df;          // bool: position control uses the DF mapping, whatever position_attitude_mapping says
+    uint8_t waypoints;          // bool: a newly applied model starts the aero waypoint plan (positionWaypointsAero)
+    uint8_t use_phi;            // bool: DF takes Phi from the model; 0: from the position profile (position_df_phi)
 } extModelConfig_t;
 
 PG_DECLARE(extModelConfig_t, extModelConfig);

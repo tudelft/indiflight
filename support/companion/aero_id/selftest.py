@@ -281,10 +281,10 @@ def test_live_path():
               "including the Python start)")
 
 
-GOLDEN = ("a50070404d010100341200021c00c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
-          "4051593a6273443a5197d6396fd8363b6f12833a6f1203baec51b8be9a9919be24396c3424396c34a2e7bbb5a2e7bbb54e6210"
-          "3fb9c2bb3b7cf2b03a24eeb13b00005c6f",
-          "a50116404d01010034120102000000004040000000000300a95a2896")
+GOLDEN = ("a50070404d010200341200021e00c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
+          "4051593a6273443a5197d6396fd8363b6f12833a6f1203baec51b8be9a9919be24396c3424396c34a2e7bbb5a2e7bbb54e62"
+          "103fb9c2bb3b7cf2b03a24eeb13b0000edc4",
+          "a5011e404d0102003412010200000000404000000000a69b44bca69b443b03008fddaa1b")
 
 
 def test_uplink():
@@ -293,14 +293,14 @@ def test_uplink():
     # the same model and bytes as GoldenVectorFromThePythonEncoder in src/test/unit/ext_model_unittest.cc
     vals = [0.33, 0.3106, 0.04148, 0.03603, 0.04465, -1.613e-4, 1.355e-3, -3.538e-3, 1.951e-4, 8.29e-4, 7.494e-4,
             4.093e-4, 2.79e-3, 1e-3, -5e-4, -0.36, -0.15, 2.2e-7, 2.2e-7, -1.4e-6, -1.4e-6, 0.564, 5.73e-3, 1.35e-3,
-            5.43e-3, 0., 3., 0.]
+            5.43e-3, 0., 3., 0., -0.012, 0.003]
     pk = UL.block_packets(UL.encode_block(dict(zip(UL.PARAMS, vals)), flags=3), 0x1234, 0)
     check("uplink: encoder == golden vector of the FC unit test", [p.hex() for p in pk] == list(GOLDEN),
           f"{len(pk)} packets of {[len(p) for p in pk]} bytes")
     check("uplink: packets fit the FC's 128 byte UART RX buffer", max(len(p) for p in pk) <= 118)
 
     # sender: paced, resent until the ack, newest fit wins, rejections end the resending
-    named = dict(zip(UL.PARAMS, vals))  # Phi terms that layout 1 does not carry (Cyu, Czv) are 0
+    named = dict(zip(UL.PARAMS, vals))
     res = SimpleNamespace(theta_aero=np.array([named.get(n, 0.) for n in UL.AERO_NAMES]), phi=0.33, d0=(-0.36, -0.15),
                           act_names=["Fx_w2_0", "Fx_w2_1", "Fz_w2_0", "Fz_w2_1"], theta_act=np.array(vals[17:21]),
                           mass=0.564, inertia=(5.73e-3, 1.35e-3, 5.43e-3), wind=[0., 3., 0.])

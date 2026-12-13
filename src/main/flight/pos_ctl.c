@@ -41,6 +41,8 @@
 #include "flight/geofence.h"
 #include "flight/pos_att.h"
 #include "flight/throw.h"
+#include "flight/ext_model.h"
+#include "common/utils.h"
 
 #ifdef USE_LOCAL_POSITION
 
@@ -113,9 +115,10 @@ static biquadFilter_t posVelFilter[3];
 
 // Edit this plan and POSITION_WAYPOINT_COUNT to define an automatic flight.
 // The plan is flown in WAYPOINT_MODE (BOXWAYPOINTS, on top of POSITION_MODE).
-// position_waypoint_plan selects it (0) or positionWaypointsLong (1) below.
+// position_waypoint_plan selects it (0), positionWaypointsLong (1) or positionWaypointsAero (2) below.
 // Locations are relative: the first waypoint is put where the craft is when the plan starts
-// (getWaypoint(), waypointOrigin), so only the offsets to the first waypoint matter.
+// (getWaypoint(), waypointOrigin), so only the offsets to the first waypoint matter. The aero plan
+// keeps its absolute altitude.
 #define POSITION_WAYPOINT_COUNT 16
 static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = { 
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 10.f, .heading = DEGREES_TO_RADIANS(161.f) },
@@ -126,13 +129,7 @@ static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = {
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
 
-    // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 4.f, .heading = DEGREES_TO_RADIANS(161.f) },
-    // { .location = { .V = { .X = -94.55f, .Y = 52.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = -62.00f, .Y = 147.11f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 127.11f, .Y = 82.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 94.55f, .Y = -12.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 0.00f, .Y = 20.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
+    // the long range plan that was here (first waypoint at y = 20 m): positionWaypointsAero below
 
     { .location = { .V = { .X = +0.0f,  .Y = +0.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 10.f, .heading = 0.25f*M_PIf },
     { .location = { .V = { .X = -4.5f,  .Y = -4.5f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf },
@@ -174,17 +171,68 @@ static const positionWaypoint_t positionWaypointsLong[POSITION_WAYPOINT_COUNT] =
     { .location = { .V = { .X = -5.0f,  .Y = -5.0f, .Z = -2.5f } }, .tolerance = 0.5f, .heightTolerance = 1.f, .velocityLimit = 2.f,  .heading = 0.25f*M_PIf }
 };
 
-static const positionWaypoint_t * const positionWaypointPlans[POSITION_WAYPOINT_PLAN_COUNT] = {
-    positionWaypoints,
-    positionWaypointsLong,
+// position_waypoint_plan = 2, and the plan started when the companion's model is applied
+// (ext_model_waypoints, see updateExtModelWaypoints()): a long range plan at 35 m altitude.
+// Its first waypoint is where the craft is when the plan starts (horizontally), the others keep
+// their offset to it; the altitude is absolute (local NED, Z = -35 m), and the plan is never turned
+// into the wind. Headings as given.
+static const positionWaypoint_t positionWaypointsAero[] = {
+    { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 4.f,  .heading = DEGREES_TO_RADIANS(161.f) },
+    { .location = { .V = { .X = -94.55f, .Y =  32.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X = -62.00f, .Y = 127.11f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X = 127.11f, .Y =  62.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X =  94.55f, .Y = -32.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f,  .heading = -1.f },
 };
-static const positionWaypoint_t *positionWaypointPlan = positionWaypoints; // latched when a plan starts
+
+typedef struct positionWaypointPlan_s {
+    const positionWaypoint_t *waypoints;
+    unsigned int count;
+    bool absoluteAltitude; // false: altitudes relative to the first waypoint, which is put at the current altitude
+    bool intoWind;         // may be turned into the wind (position_waypoints_into_wind)
+} positionWaypointPlan_t;
+
+#define POSITION_WAYPOINT_PLAN_AERO 2
+static const positionWaypointPlan_t positionWaypointPlans[POSITION_WAYPOINT_PLAN_COUNT] = {
+    { .waypoints = positionWaypoints,     .count = ARRAYLEN(positionWaypoints),     .absoluteAltitude = false, .intoWind = true },
+    { .waypoints = positionWaypointsLong, .count = ARRAYLEN(positionWaypointsLong), .absoluteAltitude = false, .intoWind = true },
+    [POSITION_WAYPOINT_PLAN_AERO] = { .waypoints = positionWaypointsAero, .count = ARRAYLEN(positionWaypointsAero), .absoluteAltitude = true, .intoWind = false },
+};
+static const positionWaypointPlan_t *positionWaypointPlan = &positionWaypointPlans[0]; // latched when a plan starts
 
 
 static unsigned int activeWaypointIndex;
 static bool waypointRunActive;  // waypoints drive the position setpoint in this loop
 static bool waypointResumable;  // false: next engagement of WAYPOINT_MODE starts at the first waypoint
 static bool waypointOriginPending; // a new plan was started, origin and turn are latched once flying
+static bool waypointAeroPlanPending; // the companion's model was applied: the next plan start is the aero plan
+
+// ext_model_waypoints: when a model from the companion is applied (a new fit id; ext_model_mode =
+// APPLY), the aero plan (positionWaypointsAero) is started. Forgotten at disarm.
+static void updateExtModelWaypoints(void)
+{
+#ifdef USE_EXT_MODEL
+    static uint16_t appliedIdPrev = 0;
+    if (!ARMING_FLAG(ARMED)) {
+        appliedIdPrev = 0;
+        waypointAeroPlanPending = false;
+        return;
+    }
+    const extModel_t *model = extModelApplied();
+    if (model && (model->id != appliedIdPrev)) {
+        appliedIdPrev = model->id;
+        if (extModelConfig()->waypoints) {
+            waypointAeroPlanPending = true;
+        }
+    }
+#endif
+}
+
+bool posWaypointAeroPlanPending(void)
+{
+    return waypointAeroPlanPending;
+}
 
 // The plan is flown relative to where the craft is when a new plan starts (not resumed): its first
 // waypoint is put at the current position and altitude (waypointOrigin), the others keep their
@@ -209,7 +257,8 @@ static void latchWaypointTurn(void)
     float turn = 0.f;
 #ifdef USE_TRAJECTORY_TRACKER
     const windEstimate_t *wind = getWindEstimate();
-    if (posRuntime.waypoints_into_wind && (wind->state & (WIND_EST_VALID_POS | WIND_EST_VALID_NEG))) {
+    if (posRuntime.waypoints_into_wind && positionWaypointPlan->intoWind
+            && (wind->state & (WIND_EST_VALID_POS | WIND_EST_VALID_NEG))) {
         turn = DEGREES_TO_RADIANS(wind->dirDeg) - POSITION_WAYPOINTS_UPWIND_BEARING_RAD;
     }
 #endif
@@ -222,13 +271,15 @@ static void latchWaypointTurn(void)
 // waypoint), then moved to waypointOrigin. Headings turn with it.
 static positionWaypoint_t getWaypoint(unsigned int index)
 {
-    positionWaypoint_t waypoint = positionWaypointPlan[index];
-    const fp_vector_t first = positionWaypointPlan[0].location;
+    positionWaypoint_t waypoint = positionWaypointPlan->waypoints[index];
+    const fp_vector_t first = positionWaypointPlan->waypoints[0].location;
     const float north = waypoint.location.V.X - first.V.X;
     const float east = waypoint.location.V.Y - first.V.Y;
     waypoint.location.V.X = waypointOrigin.V.X + waypointTurnCos * north - waypointTurnSin * east;
     waypoint.location.V.Y = waypointOrigin.V.Y + waypointTurnSin * north + waypointTurnCos * east;
-    waypoint.location.V.Z = waypointOrigin.V.Z + (waypoint.location.V.Z - first.V.Z);
+    if (!positionWaypointPlan->absoluteAltitude) {
+        waypoint.location.V.Z = waypointOrigin.V.Z + (waypoint.location.V.Z - first.V.Z);
+    }
     if ((waypointTurn != 0.f) && (waypoint.heading >= 0.f)) { // negative: yaw is free
         waypoint.heading = fmodf(waypoint.heading + waypointTurn + 4.f * M_PIf, 2.f * M_PIf);
     }
@@ -254,10 +305,19 @@ static bool isWaypointReached(unsigned int index)
 // - falling edge (switch off, POSITION_MODE still on): arrest motion and hold position.
 // - plan finished: WAYPOINT_MODE is switched off here and the final waypoint is held.
 //   core.c only re-enables it after the switch is cycled.
+// - the companion's model was applied (waypointAeroPlanPending, updateExtModelWaypoints()): the aero
+//   plan starts as a new plan, at once if WAYPOINT_MODE is on, else at its next rising edge. core.c
+//   switches WAYPOINT_MODE back on for it if the waypoint switch is still on (plan finished before).
 static void updateWaypointMode(void)
 {
     static bool waypointModePrev = false;
     const bool positionMode = FLIGHT_MODE(POSITION_MODE);
+#ifdef MOCKUP
+    // the SIL has no switches and does not run core.c processRxModes(), which does this there
+    if (waypointAeroPlanPending && positionMode) {
+        ENABLE_FLIGHT_MODE(WAYPOINT_MODE);
+    }
+#endif
     const bool waypointMode = positionMode && FLIGHT_MODE(WAYPOINT_MODE)
         && (POSITION_WAYPOINT_COUNT > 0);
 
@@ -265,10 +325,17 @@ static void updateWaypointMode(void)
         waypointResumable = false;
     }
 
-    if (waypointMode && !waypointModePrev) {
+    if (waypointMode && (!waypointModePrev || waypointAeroPlanPending)) {
+        const bool startAeroPlan = waypointAeroPlanPending;
+        if (startAeroPlan) {
+            waypointAeroPlanPending = false;
+            waypointResumable = false; // a new plan, not a resume
+        }
         if (!waypointResumable) {
             activeWaypointIndex = 0;
-            positionWaypointPlan = positionWaypointPlans[MIN(posRuntime.waypoint_plan, POSITION_WAYPOINT_PLAN_COUNT - 1)];
+            const unsigned int plan = startAeroPlan ? POSITION_WAYPOINT_PLAN_AERO
+                : MIN(posRuntime.waypoint_plan, POSITION_WAYPOINT_PLAN_COUNT - 1);
+            positionWaypointPlan = &positionWaypointPlans[plan];
             waypointOriginPending = true;
         }
         waypointResumable = true;
@@ -293,7 +360,7 @@ static void updateWaypointMode(void)
     }
 
     // advance through all waypoints that are already reached
-    while ((activeWaypointIndex + 1 < POSITION_WAYPOINT_COUNT) && isWaypointReached(activeWaypointIndex)) {
+    while ((activeWaypointIndex + 1 < positionWaypointPlan->count) && isWaypointReached(activeWaypointIndex)) {
         activeWaypointIndex++;
     }
 
@@ -306,7 +373,7 @@ static void updateWaypointMode(void)
         posSpNed.psi = heading;
     }
 
-    if ((activeWaypointIndex + 1 == POSITION_WAYPOINT_COUNT) && isWaypointReached(activeWaypointIndex)) {
+    if ((activeWaypointIndex + 1 == positionWaypointPlan->count) && isWaypointReached(activeWaypointIndex)) {
         // plan finished: hold the final waypoint in normal position mode
         waypointRunActive = false;
         waypointResumable = false;
@@ -317,8 +384,8 @@ static void updateWaypointMode(void)
 
 static float activeWaypointVelocityLimit(void)
 {
-    if (waypointRunActive && activeWaypointIndex < POSITION_WAYPOINT_COUNT) {
-        return positionWaypointPlan[activeWaypointIndex].velocityLimit;
+    if (waypointRunActive && activeWaypointIndex < positionWaypointPlan->count) {
+        return positionWaypointPlan->waypoints[activeWaypointIndex].velocityLimit;
     }
 
     return 0.f;
@@ -561,10 +628,22 @@ static fp_vector_t posIntegralAccNedBody(const fp_vector_t *velErrorNed, timeUs_
     return acc;
 }
 
+// The mapping in use: position_attitude_mapping, or DF while the companion's model is applied with
+// ext_model_switch_df (until disarm; the switch back happens only if the model is held by the learner
+// query, catapult or throw idle hold, see extModelApplied()).
+position_attitude_mapping_t posActiveAttitudeMapping(void) {
+#ifdef USE_EXT_MODEL
+    if (extModelConfig()->switch_df && extModelApplied()) {
+        return POSITION_ATTITUDE_MAPPING_DF;
+    }
+#endif
+    return posRuntime.attitude_mapping;
+}
+
 // Integrate the NED velocity error (setpoint - estimate) and return the acceleration setpoint
 // of the integrators in NED. Call once per loop; posSetItermSaturation() pauses the integration.
 fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current) {
-    if (posRuntime.attitude_mapping == POSITION_ATTITUDE_MAPPING_DF) {
+    if (posActiveAttitudeMapping() == POSITION_ATTITUDE_MAPPING_DF) {
         // DF is incremental (measured minus modelled force): it rejects constant forces itself, so no integral
         resetIterms();
         const fp_vector_t zero = { .V.X = 0.f, .V.Y = 0.f, .V.Z = 0.f };
@@ -637,6 +716,7 @@ void updatePosCtl(timeUs_t current) {
     static bool latch_descend = false;
     static bool manual_takeover = false;
 
+    updateExtModelWaypoints();
     updateWaypointMode();
     bool autoMode = FLIGHT_MODE(WAYPOINT_MODE);
 #ifdef USE_TRAJECTORY_TRACKER
@@ -804,8 +884,9 @@ void updatePosCtl(timeUs_t current) {
     UNUSED(spinTracking);
 #endif
 
-    // map acceleration setpoint to attitude and thrust setpoints (position_attitude_mapping)
-    switch (posRuntime.attitude_mapping) {
+    // map acceleration setpoint to attitude and thrust setpoints (position_attitude_mapping, or DF
+    // with the companion's model, posActiveAttitudeMapping())
+    switch (posActiveAttitudeMapping()) {
         case POSITION_ATTITUDE_MAPPING_INDI:
             posGetAttSpNedAndSpfSpBody_INDI(current);
             break;

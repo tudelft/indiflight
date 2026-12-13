@@ -30,16 +30,17 @@ CHUNK_HEADER = 8
 CHUNK_DATA = PAYLOAD_MAX - CHUNK_HEADER
 MAGIC = ord("M")
 VERSION = 1
-LAYOUT = 1
+LAYOUT = 2
 
 FLAG_WIND = 1 << 0
 FLAG_FINAL = 1 << 1
 
-# layout 1, the order of extModelParam_e. The Phi terms by name: layout 1 has no Cyu, Czv (Phi 0,1 and 1,2)
+# layout 2, the order of extModelParam_e: layout 1 (28 values) with the Phi couplings Cyu, Czv (Phi 0,1 and 1,2)
+# appended. The FC turns Phi about body z so that Cyu vanishes (pos_att_df.c, dfLiftFrame())
 PHI_LAYOUT1 = ["Cxu", "Czu", "Cyv", "Czw", "Cmu", "Clv", "Cnv", "Cmw", "Clp", "Cnp", "Cmq", "Cnr"]
 PARAMS = (["phi"] + PHI_LAYOUT1 + ["Ce_m", "Ce_n", "d0_0", "d0_1", "Fx_w2_0", "Fx_w2_1", "Fz_w2_0", "Fz_w2_1",
-           "mass", "Ixx", "Iyy", "Izz", "wind_n", "wind_e", "wind_d"])
-N_PARAMS = len(PARAMS)  # 28
+           "mass", "Ixx", "Iyy", "Izz", "wind_n", "wind_e", "wind_d", "Cyu", "Czv"])
+N_PARAMS = len(PARAMS)  # 30
 BLOCK_SIZE = 2 + 4 * N_PARAMS + 2 + 2
 
 STATUS = {0: "none", 1: "receiving", 2: "valid", 3: "applied", 16: "rejected: CRC", 17: "rejected: format",
@@ -56,12 +57,12 @@ def crc16_ccitt_false(data, crc=0xFFFF):
 
 
 def params_from_result(res):
-    """Layout 1 values (dict name -> float) from a model.FitResult. Raises ValueError if one is not finite."""
+    """Layout 2 values (dict name -> float) from a model.FitResult. Raises ValueError if one is not finite."""
     aero = dict(zip(AERO_NAMES, res.theta_aero))
     act = dict(zip(res.act_names, res.theta_act))
     wind = res.wind if (res.wind is not None and np.all(np.isfinite(res.wind))) else [0., 0., 0.]
     p = {"phi": res.phi}
-    p.update({n: aero[n] for n in PHI_LAYOUT1})
+    p.update({n: aero[n] for n in PHI_LAYOUT1 + ["Cyu", "Czv"]})
     # elevon freestream terms that were not fitted (no excitation, or switched off) are sent as 0
     p["Ce_m"] = aero["Ce_m"] if np.isfinite(aero["Ce_m"]) else 0.
     p["Ce_n"] = aero["Ce_n"] if np.isfinite(aero["Ce_n"]) else 0.
@@ -90,7 +91,7 @@ def result_from_json(rec):
 
 
 def encode_block(params, flags=0):
-    """Layout 1 block bytes from a dict of PARAMS."""
+    """Layout 2 block bytes from a dict of PARAMS."""
     body = struct.pack("<H", N_PARAMS) + struct.pack(f"<{N_PARAMS}f", *[float(params[n]) for n in PARAMS])
     body += struct.pack("<H", flags)
     return body + struct.pack("<H", crc16_ccitt_false(body))

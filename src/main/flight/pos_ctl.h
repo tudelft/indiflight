@@ -43,7 +43,7 @@ typedef enum {
 } position_integral_frame_t;
 
 #define POSITION_DF_MAX_ACT 8 // actuators in the DF thrust model (position_df_k)
-#define POSITION_WAYPOINT_PLAN_COUNT 2 // position_waypoint_plan
+#define POSITION_WAYPOINT_PLAN_COUNT 3 // position_waypoint_plan
 
 typedef struct positionProfile_s {
     uint8_t horz_p; // m/s/s per m * 10
@@ -72,7 +72,7 @@ typedef struct positionProfile_s {
     uint8_t horz_body_i;           // m/s/s per m/s * s * 10: horizontal integrator in the heading frame (craft-fixed forces), see pos_ctl.c
     uint16_t horz_body_max_iterm;  // cm/s, limit of the heading frame integrator
     uint8_t integral_frame;        // position_integral_frame_t
-    uint8_t waypoint_plan;         // 0: positionWaypoints, 1: positionWaypointsLong (pos_ctl.c), latched when a plan starts
+    uint8_t waypoint_plan;         // 0: positionWaypoints, 1: positionWaypointsLong, 2: positionWaypointsAero (pos_ctl.c), latched when a plan starts
     uint16_t vel_ramp;             // cm/s/s, rate limit of the velocity setpoint of the position loop, 0 = off (pos_ctl.c, posRampVelSp)
     // DF craft model (pos_att_df.c), per mass, so the absolute mass is not needed:
     int16_t df_phi[9];                     // 1/m * 1e4: aero model, row major 3x3 in the hover frame (spf = -|v| * PHI * v_body)
@@ -139,6 +139,8 @@ extern fp_vector_t spfSpBodyFromPos;
 extern fp_vector_t rateSpBodyFromPos;
 
 void resetIterms();
+position_attitude_mapping_t posActiveAttitudeMapping(void);
+bool posWaypointAeroPlanPending(void); // core.c: switch WAYPOINT_MODE back on for the aero plan
 fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current);
 void posSetItermSaturation(const fp_vector_t *accSpNed);
 void posConstrainAccSp(fp_vector_t *accSpNed);

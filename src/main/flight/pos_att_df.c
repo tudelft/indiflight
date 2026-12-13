@@ -5,8 +5,13 @@
  * position profile, per mass: position_df_phi (aero) and position_df_k (thrust
  * per omega^2 of each actuator, set by the learner).
  * With ext_model_mode = APPLY and a model from the companion (flight/ext_model.c),
- * PHI and K come from that model instead (rotors 0 and 1 are actuators 0 and 1),
- * and the aero terms use the airspeed with its wind instead of the ground speed.
+ * K (and PHI, with ext_model_use_phi) come from that model instead (rotors 0 and 1
+ * are actuators 0 and 1), and the aero terms use the airspeed with its wind instead
+ * of the ground speed. With ext_model_switch_df, pos_ctl.c switches to this mapping
+ * while the model is applied.
+ * PHI may couple u and v (Cyu, PHI 0,1), which the inversion cannot handle: it works
+ * in the lift frame, the body turned about z so that this coupling vanishes
+ * (dfLiftFrame()).
  *
  * Copyright 2023 Till Blaha (Delft University of Technology)
  * Copyright 2024 Robin Ferede (Delft University of Technology)
@@ -31,6 +36,9 @@
  */
 
 
+#include <math.h>
+#include <string.h>
+
 #include "flight/pos_ctl.h"
 #include "flight/pos_att.h"
 
@@ -49,6 +57,7 @@
 
 static biquadFilter_t dfAccelerationFilter[3];
 static biquadFilter_t dfModelSpfFilter[3];
+static bool dfFiltersReinit; // posAttInit_DF() zeroed the filters: start them in steady state if armed
 // static biquadFilter_t rateSpBodyFilter[3];
 
 void posAttInit_DF(void) {
@@ -59,6 +68,7 @@ void posAttInit_DF(void) {
         biquadFilterInitLPF(&dfModelSpfFilter[i], 3.0f, 1000);
 //         biquadFilterInitLPF(&rateSpBodyFilter[i], 1.5f, 1000);
     }
+    dfFiltersReinit = true;
 }
 
 static void getSpfInertialPhi(
@@ -194,8 +204,58 @@ static bool spfDFT(
     return true;
 }
 
+// Lift frame L: the body (hover) frame turned about its z axis by psi, so that the symmetric part of the
+// horizontal block PHI[0:2][0:2] becomes diagonal with PHI_L[0][0] >= PHI_L[1][1]: x_L is the direction
+// in which the wing makes the most force (lift_direction() of support/LogAnalysis/aeroModelComparison.py,
+// |psi| <= 90 deg). v_B = Rz(psi) v_L, PHI_L = Rz(psi)^T PHI_B Rz(psi). spfDFT() assumes PHI[0][1] = 0,
+// which this gives. The thrust axis (z) is kept by the turn. Returns psi; 0 (PHI_L = PHI_B) when PHI has
+// no x-y coupling and PHI[0][0] >= PHI[1][1], as the profile's position_df_phi so far.
+static float dfLiftFrame(float PHIL[3][3], float PHIB[3][3])
+{
+    const float a = PHIB[0][0];
+    const float c = PHIB[1][1];
+    const float b = 0.5f * (PHIB[0][1] + PHIB[1][0]);
+    const float psi = 0.5f * atan2f(2.f * b, a - c);
+    if (psi == 0.f) {
+        memcpy(PHIL, PHIB, sizeof(float) * 9);
+        return 0.f;
+    }
+    const float cPsi = cosf(psi);
+    const float sPsi = sinf(psi);
+    const float R[3][3] = { { cPsi, -sPsi, 0.f }, { sPsi, cPsi, 0.f }, { 0.f, 0.f, 1.f } };
+    float T[3][3]; // PHI_B R
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            T[i][j] = PHIB[i][0] * R[0][j] + PHIB[i][1] * R[1][j] + PHIB[i][2] * R[2][j];
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            PHIL[i][j] = R[0][i] * T[0][j] + R[1][i] * T[1][j] + R[2][i] * T[2][j];
+        }
+    }
+    return psi;
+}
+
+// biquad (transposed direct form 2, DC gain 1) in steady state at input u
+static void dfFilterSetSteady(biquadFilter_t *f, float u)
+{
+    f->x1 = (1.f - f->b0) * u;
+    f->x2 = (f->b2 - f->a2) * u;
+}
+
+// DF can take over in flight (profile change, or ext_model_switch_df when the companion's model arrives).
+// Its filters then start in steady state at the current values, so the incremental term is
+// f_I_r = a_I_r - a_I + f_I_model from the first loop, instead of starting from 0 (which commands a
+// specific force of about 0, i.e. free fall, and a random attitude). Not while disarmed: then they just run.
+#define DF_FILTER_GAP_US 50000
+
 void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
-    UNUSED(current);
+    static timeUs_t lastUs = 0;
+    const bool restartFilters = dfFiltersReinit || (lastUs == 0) || (cmpTimeUs(current, lastUs) > DF_FILTER_GAP_US);
+    dfFiltersReinit = false;
+    lastUs = current;
+
     // state
     fp_quaternion_t q;
     getHoverAttitudeQuaternion(&q);
@@ -208,8 +268,9 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
 
     fp_vector_t v_I = velEstNed;
 
-    // craft parameters, per mass (position_df_phi, position_df_k)
-    const float *PHIRows[3] = { posRuntime.df_phi[0], posRuntime.df_phi[1], posRuntime.df_phi[2] };
+    // craft parameters, per mass (position_df_phi, position_df_k), PHI in the body (hover) frame
+    float PHIB[3][3];
+    memcpy(PHIB, posRuntime.df_phi, sizeof(PHIB));
     const fp_vector_t AX = { .V.X = 0.f, .V.Y = 0.f, .V.Z = -1.f }; // thrust axis in the hover frame
     const float* K = posRuntime.df_k; // thrust per omega^2 per mass of each actuator
 
@@ -217,20 +278,22 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     fp_vector_t v_air_I = v_I;
 #ifdef USE_EXT_MODEL
     // the companion's model replaces the profile's while it is applied
-    float PHIExt[3][3];
     float KExt[POSITION_DF_MAX_ACT] = { 0 };
     const extModel_t *ext = extModelApplied();
     if (ext) {
         // force block of Phi (rows/columns u, v, w) and the thrust constant, per kg as here
         const float invMass = 1.f / ext->p[EXT_MODEL_P_MASS];
-        const float cxu = ext->p[EXT_MODEL_P_CXU] * invMass;
-        const float czu = ext->p[EXT_MODEL_P_CZU] * invMass;
-        const float cyv = ext->p[EXT_MODEL_P_CYV] * invMass;
-        const float czw = ext->p[EXT_MODEL_P_CZW] * invMass;
-        PHIExt[0][0] = cxu;  PHIExt[0][1] = 0.f;  PHIExt[0][2] = czu;
-        PHIExt[1][0] = 0.f;  PHIExt[1][1] = cyv;  PHIExt[1][2] = 0.f;
-        PHIExt[2][0] = czu;  PHIExt[2][1] = 0.f;  PHIExt[2][2] = czw;
-        for (int row = 0; row < 3; row++) PHIRows[row] = PHIExt[row];
+        if (extModelConfig()->use_phi) {
+            const float cxu = ext->p[EXT_MODEL_P_CXU] * invMass;
+            const float czu = ext->p[EXT_MODEL_P_CZU] * invMass;
+            const float cyv = ext->p[EXT_MODEL_P_CYV] * invMass;
+            const float czw = ext->p[EXT_MODEL_P_CZW] * invMass;
+            const float cyu = ext->p[EXT_MODEL_P_CYU] * invMass;
+            const float czv = ext->p[EXT_MODEL_P_CZV] * invMass;
+            PHIB[0][0] = cxu;  PHIB[0][1] = cyu;  PHIB[0][2] = czu;
+            PHIB[1][0] = cyu;  PHIB[1][1] = cyv;  PHIB[1][2] = czv;
+            PHIB[2][0] = czu;  PHIB[2][1] = czv;  PHIB[2][2] = czw;
+        }
         // thrust along AX = -z: K = -Fz per omega^2 / m; the model's rotors 0, 1 are actuators 0, 1,
         // the other actuators are no thrust sources
         KExt[0] = -ext->p[EXT_MODEL_P_FZ_W2_0] * invMass;
@@ -246,6 +309,20 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     const float* omega = indiRun.omega; // just use indiRun.omega
     const int n = MIN(indiRun.actNum, POSITION_DF_MAX_ACT);
 
+    // The model and the inversion work in the lift frame L (dfLiftFrame()): PHI_L, and the attitude of L,
+    // q_L = q * q_BL. The attitude setpoint of L from the inversion is turned back to the body:
+    // q_r = q_L_r * q_BL^-1. Thrust is along z in both frames.
+    float PHIL[3][3];
+    const float psiLift = dfLiftFrame(PHIL, PHIB);
+    const float *PHIRows[3] = { PHIL[0], PHIL[1], PHIL[2] };
+    fp_quaternion_t q_BL = { .w = 1.f, .x = 0.f, .y = 0.f, .z = 0.f };
+    fp_quaternion_t q_L = q;
+    if (psiLift != 0.f) {
+        q_BL.w = cosf(0.5f * psiLift);
+        q_BL.z = sinf(0.5f * psiLift);
+        q_L = chain_quaternion(&q, &q_BL);
+    }
+
     // step 1: calculate INDI update on specfic force level
     //
     //     f_I_r = (a_I_r - a_I_bpf) + f_I_lpf
@@ -257,10 +334,14 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     //
     // step 2: calculate required attitude and thrust using the inversion spfDFT()
 
-    // Preserve current yaw unless the position setpoint explicitly tracks yaw.
+    // Preserve current yaw unless the position setpoint explicitly tracks yaw. Both are yaws of the lift
+    // frame: the current one from q_L (from the body's it would turn the craft by psiLift every loop), and
+    // the setpoint as it is: the inversion's yaw sets the plane of x_L and the thrust axis z, so in
+    // forward flight it is the flight direction, and the turn about z (= the flight direction there)
+    // only rolls the body. In hover the body x then points psiLift away from the heading setpoint.
     fp_euler_t e_current;
     fp_quaternionProducts_t qp_current;
-    quaternionProducts_of_quaternion(&qp_current, &q);
+    quaternionProducts_of_quaternion(&qp_current, &q_L);
     fp_euler_of_quaternionProducts_ZXY(&e_current, &qp_current);
 
     // float Psi_r = posSpNed.trackPsi ? posSpNed.psi : getYawWithoutSingularity();
@@ -269,7 +350,13 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     fp_vector_t a_I_bpf;
     fp_vector_t f_I_model;
     fp_vector_t f_I_lpf;
-    getSpfInertialPhi(&f_I_model, PHIRows, &AX, K, omega, n, &q, &v_air_I);
+    getSpfInertialPhi(&f_I_model, PHIRows, &AX, K, omega, n, &q_L, &v_air_I);
+    if (restartFilters && ARMING_FLAG(ARMED)) {
+        for (int axis = 0; axis < 3; axis++) {
+            dfFilterSetSteady(&dfAccelerationFilter[axis], a_I.A[axis]);
+            dfFilterSetSteady(&dfModelSpfFilter[axis], f_I_model.A[axis]);
+        }
+    }
     for (int axis = 0; axis < 3; axis++) {
         a_I_bpf.A[axis] = biquadFilterApply(&dfAccelerationFilter[axis], a_I.A[axis]);
         f_I_lpf.A[axis] = biquadFilterApply(&dfModelSpfFilter[axis], f_I_model.A[axis]);
@@ -279,14 +366,21 @@ void posGetAttSpNedAndSpfSpBody_DF(timeUs_t current) {
     VEC3_SCALAR_MULT_ADD(f_I_r, -1.f, a_I_bpf);
     VEC3_SCALAR_MULT_ADD(f_I_r, 1.f, f_I_lpf);
 
-    fp_quaternion_t q_r;
+    fp_quaternion_t q_L_r;
     float T_r;
-    if (spfDFT(&q_r, &T_r, Psi_r, &f_I_r, PHIRows, &AX, &v_air_I)) {
+    if (spfDFT(&q_L_r, &T_r, Psi_r, &f_I_r, PHIRows, &AX, &v_air_I)) {
         // sanity check, run getSpfInertialPhi again on inversion
         // fp_vector_t f_I_model_r;
-        // getSpfInertialPhi(&f_I_model_r, PHIRows, &AX, K, omega, n, &q_r, &v_I);
+        // getSpfInertialPhi(&f_I_model_r, PHIRows, &AX, K, omega, n, &q_L_r, &v_I);
         // UNUSED(f_I_model_r);
 
+        // body attitude setpoint: q_L_r * q_BL^-1
+        fp_quaternion_t q_r = q_L_r;
+        if (psiLift != 0.f) {
+            fp_quaternion_t q_LB = q_BL;
+            q_LB.w *= -1.f;
+            q_r = chain_quaternion(&q_L_r, &q_LB);
+        }
         attSpNedFromPos = q_r;
         fp_quaternion_t qi_r = q_r;
         qi_r.w *= -1.f;

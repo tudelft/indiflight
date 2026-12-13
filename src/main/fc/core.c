@@ -1146,12 +1146,14 @@ void processRxModes(timeUs_t currentTimeUs)
     // WAYPOINT_MODE runs on top of POSITION_MODE and is never active without it.
     // It engages on the rising edge of (BOXWAYPOINTS && POSITION_MODE). pos_ctl
     // switches it off when the waypoint plan is finished; it then stays off until
-    // the switch is cycled (or POSITION_MODE is re-entered).
+    // the switch is cycled (or POSITION_MODE is re-entered). Exception: when the companion's model is
+    // applied (ext_model_waypoints), pos_ctl starts the aero plan; with the switch still on (the plan
+    // before has finished), it is switched back on here.
     static bool waypointRequestedPrev = false;
     const bool waypointRequested = IS_RC_MODE_ACTIVE(BOXWAYPOINTS) && FLIGHT_MODE(POSITION_MODE);
     if (!waypointRequested) {
         DISABLE_FLIGHT_MODE(WAYPOINT_MODE);
-    } else if (!waypointRequestedPrev) {
+    } else if (!waypointRequestedPrev || posWaypointAeroPlanPending()) {
         ENABLE_FLIGHT_MODE(WAYPOINT_MODE);
     }
     waypointRequestedPrev = waypointRequested;

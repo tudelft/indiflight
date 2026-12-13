@@ -268,6 +268,9 @@
 
 #ifdef USE_EXT_MODEL
 #define PARAM_NAME_EXT_MODEL_MODE "ext_model_mode"
+#define PARAM_NAME_EXT_MODEL_SWITCH_DF "ext_model_switch_df"
+#define PARAM_NAME_EXT_MODEL_WAYPOINTS "ext_model_waypoints"
+#define PARAM_NAME_EXT_MODEL_USE_PHI "ext_model_use_phi"
 #endif
 
 #ifdef USE_LEARNER

@@ -58,12 +58,12 @@ static void putF32(bytes &b, float f)
     for (int i = 0; i < 4; i++) b.push_back((u >> (8 * i)) & 0xFF);
 }
 
-// a plausible DarkO model, layout 1
+// a plausible DarkO model, layout 2
 static std::vector<float> goodParams(void)
 {
     return { 0.33f, 0.3106f, 0.04148f, 0.03603f, 0.04465f, -1.613e-4f, 1.355e-3f, -3.538e-3f, 1.951e-4f, 8.29e-4f,
              7.494e-4f, 4.093e-4f, 2.79e-3f, 1e-3f, -5e-4f, -0.36f, -0.15f, 2.2e-7f, 2.2e-7f, -1.4e-6f, -1.4e-6f,
-             0.564f, 5.73e-3f, 1.35e-3f, 5.43e-3f, 0.f, 3.f, 0.f };
+             0.564f, 5.73e-3f, 1.35e-3f, 5.43e-3f, 0.f, 3.f, 0.f, -0.012f, 0.003f };
 }
 
 static bytes block(const std::vector<float> &p, uint16_t flags = EXT_MODEL_FLAG_WIND | EXT_MODEL_FLAG_FINAL)
@@ -295,10 +295,10 @@ TEST_F(ExtModelTest, NotAppliedWhileDisarmed)
 // encoder and this parser must agree
 TEST_F(ExtModelTest, GoldenVectorFromThePythonEncoder)
 {
-    feed(fromHex("a50070404d010100341200021c00c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
-                 "4051593a6273443a5197d6396fd8363b6f12833a6f1203baec51b8be9a9919be24396c3424396c34a2e7bbb5a2e7bbb54e6210"
-                 "3fb9c2bb3b7cf2b03a24eeb13b00005c6f"));
-    feed(fromHex("a50116404d01010034120102000000004040000000000300a95a2896"));
+    feed(fromHex("a50070404d010200341200021e00c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
+                 "4051593a6273443a5197d6396fd8363b6f12833a6f1203baec51b8be9a9919be24396c3424396c34a2e7bbb5a2e7bbb54e62"
+                 "103fb9c2bb3b7cf2b03a24eeb13b0000edc4"));
+    feed(fromHex("a5011e404d0102003412010200000000404000000000a69b44bca69b443b03008fddaa1b"));
     update();
     EXPECT_EQ(EXT_MODEL_STATUS_APPLIED, extModelStatus());
     EXPECT_EQ(0x1234, extModelId());
