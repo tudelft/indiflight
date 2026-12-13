@@ -444,7 +444,7 @@ set position_velocity_ramp = 0   # cm/s/s rate limit of the velocity setpoint, 0
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
-set position_max_downwards_accel = 1000   # was 600: thrust must be able to cancel the wing lift
+set position_max_downwards_accel = 600   # was 600: thrust must be able to cancel the wing lift
 
 # max tilt, yaw gain * 10, thrust config
 set position_max_tilt = 45
