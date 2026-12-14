@@ -44,6 +44,7 @@ AERO_TRUE = dict(Cxu=3.106e-1, Czu=4.148e-2, Cyv=3.603e-2, Czw=4.465e-2, Cmu=-1.
                  Cnv=-3.538e-3, Cmw=1.951e-4, Clp=8.290e-4, Cnp=7.494e-4, Cmq=4.093e-4, Cnr=2.790e-3,
                  Cyu=5.0e-3, Czv=-3.0e-3, Ce_m=2.0e-3, Ce_n=-1.0e-3)
 WIND_DIR, WIND_SPEED = np.array([0.6, 0.8, 0.]), 2.7
+WIND_FROM_DEG = (np.degrees(np.arctan2(WIND_DIR[1], WIND_DIR[0])) + 180.) % 360.
 
 
 def true_actuation(rng):
@@ -85,12 +86,12 @@ def model_outputs(th, s, wind):
     return FM
 
 
-def synthetic_samples(rng, n, th):
+def synthetic_samples(rng, n, th, wind=None):
     s = dict(O=rng.normal(0, 0.6, (n, 3)), w=rng.uniform(500, 1300, (n, 2)), wdot=rng.normal(0, 300, (n, 2)),
              d=rng.uniform(-0.6, 0.4, (n, 2)), dd=rng.normal(0, 2, (n, 2)), ddd=rng.normal(0, 40, (n, 2)),
              q=rng.normal(size=(n, 4)), v=rng.normal(0, 4, (n, 3)))
     s['q'] /= np.linalg.norm(s['q'], axis=1, keepdims=True)
-    FM = model_outputs(th, s, WIND_SPEED * WIND_DIR)
+    FM = model_outputs(th, s, WIND_SPEED * WIND_DIR if wind is None else wind)
     O = s['O']
     s['Odot'] = (FM[:, 3:] - np.cross(O, O * INERTIA)) / INERTIA
     r = np.array([th['r_imu_x'], th['r_imu_y'], th['r_imu_z']])
@@ -201,6 +202,44 @@ def test_joint_synthetic():
     err = np.degrees(np.arccos(np.clip(np.dot(rn.wind_dir, WIND_DIR), -1., 1.)))
     check("direction (onboard): no valid estimate -> global search", est_n.lock_deg is None and err < 0.5,
           f"direction error {err:.2f} deg")
+
+
+def test_prime():
+    """Primer (aero_id/prime.py): samples without wind (calm) from another flight."""
+    from dataclasses import replace
+    from aero_id.prime import fit_prime, moment_actuation
+    rng = np.random.default_rng(3)
+    th = true_actuation(rng)
+    cfg = J.FitConfig(wind_speeds=J.parse_grid("0:6:0.5"), phi_grid=J.parse_grid("0:0.8:0.2"), d0="auto",
+                      mass=MASS, inertia=tuple(INERTIA))
+    n = 4000
+    sp = synthetic_samples(rng, n, th, wind=np.zeros(3))
+    lp = np.full(n, PHASES.index("recovery"))
+    s = synthetic_samples(rng, n, th)
+    lab = np.full(n, PHASES.index("waypoints"))
+    # fix: the moment actuation from the primer alone, fixed in the flight's fit
+    pres = fit_prime(cfg, lp, sp)
+    fixed = moment_actuation(pres)
+    rel = max(abs(v - th[k]) / max(abs(th[k]), 1e-30) for k, v in fixed.items() if abs(th[k]) > 0)
+    check("primer: moment actuation from the primer alone within 1 %", rel < 0.01, f"worst {100 * rel:.3f} %")
+    est = Estimator(replace(cfg, fixed=fixed), mode="direction", wind_from_deg=WIND_FROM_DEG, refine=3,
+                    log=lambda *a: None)
+    est.add(lab, s)
+    res = est.solve()
+    got = dict(zip(res.act_names, res.theta_act))
+    check("primer fix: fixed terms kept, wind found", all(got[k] == v for k, v in fixed.items())
+          and abs(res.wind_speed - WIND_SPEED) < 0.01, f"wind {res.wind_speed:.4f} (true {WIND_SPEED})")
+    # joint: the primer samples in the flight's fit, their airspeed = ground speed (calm), whatever the wind
+    est = Estimator(replace(cfg, phases=cfg.phases | {"recovery"}), mode="direction", wind_from_deg=WIND_FROM_DEG,
+                    refine=3, log=lambda *a: None)
+    est.set_prime(lp, sp)
+    est.add(lab, s)
+    est.reset()  # a new log: the primer stays
+    est.add(lab, s)
+    res = est.solve()
+    check("primer joint: calm samples, wind and phi found", abs(res.wind_speed - WIND_SPEED) < 0.01
+          and abs(res.phi - PHI_TRUE) < 0.01 and res.n == 2 * n and np.all(res.r2 > 0.9999),
+          f"wind {res.wind_speed:.4f}, phi {res.phi:.4f}, {res.n} samples")
 
 
 def test_ground_check():
@@ -354,6 +393,7 @@ def test_uplink():
 if __name__ == "__main__":
     print(f"numpy {np.__version__}, python {sys.version.split()[0]}")
     test_joint_synthetic()
+    test_prime()
     test_ground_check()
     test_live_path()
     test_uplink()

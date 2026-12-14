@@ -28,6 +28,7 @@ from . import units as Units
 from .model import FitConfig, parse_grid
 from .phases import PHASES, PhaseTracker, parse_phase_list
 from .pipeline import MODES, Estimator, Pipeline
+from . import prime as Prime
 from .source import BflSource, CsvSource
 from .uplink import Uplink
 
@@ -39,6 +40,8 @@ def main(argv=None):
     mut_excl = g.add_mutually_exclusive_group(required=True)
     mut_excl.add_argument("--csv", metavar="PATH", help="bbstream_cli CSV, '-' for stdin")
     mut_excl.add_argument("--log", metavar="BFL", help="Replay a log file (PC, needs indiflight_log_tools)")
+    g.add_argument("--log-id", type=int, default=None, metavar="N",
+                   help="With --log: only the N-th log of the file (default: all, one after the other, as streamed)")
     g.add_argument("--crop", nargs=2, type=float, metavar=("START", "END"),
                    help="With --log: only the samples from START to END s after the first one (e.g. a log without fc_phase)")
     g.add_argument("--follow", action="store_true", help="--csv is a growing file: keep reading (like tail -f)")
@@ -87,6 +90,16 @@ def main(argv=None):
     g.add_argument("--no-imu-offset", action="store_true", help="Do not fit the IMU offset from the CG")
     g.add_argument("--no-elevon-freestream", action="store_true", help="No Ce_m, Ce_n terms")
 
+    g = p.add_argument_group("primer: samples with known zero wind from another flight (prober + recovery indoors)")
+    g.add_argument("--prime", metavar="FILE", action="append", default=[],
+                   help="A .BFL (all its logs; needs indiflight_log_tools) or a .npz from --prime-save; repeatable")
+    g.add_argument("--prime-phases", default="probing,recovery", help="Phases of the primer that are used")
+    g.add_argument("--prime-mode", choices=Prime.PRIME_MODES, default="fix",
+                   help="fix: the moment actuation terms (and so d0) from a fit on the primer alone, fixed in the "
+                        "flight's fit (which has only the flight's samples); joint: the primer samples go into the "
+                        "flight's fit, everything is fitted together")
+    g.add_argument("--prime-save", metavar="NPZ", help="Save the primer samples (filtered, labelled) for the companion")
+
     g = p.add_argument_group("return path to the FC (ext_model_mode 1 or 2 on the FC)")
     g.add_argument("--uplink", metavar="TTY", help="Send the final fit to the FC on this serial device (the blackbox "
                    "UART that bbstream_cli reads; opened write-only, settings untouched)")
@@ -94,6 +107,9 @@ def main(argv=None):
 
     g = p.add_argument_group("output")
     g.add_argument("--out", metavar="JSONL", help="Append every fit as a JSON line")
+    g.add_argument("--plots", metavar="DIR", help="Save plots of every fit to DIR/<kind>_<time>s_*.png (needs matplotlib; "
+                   "the time series, model parts, airspeed and elevons, residuals, cost grid); 'show': interactive "
+                   "windows instead (the time axes zoom together; processing waits until they are closed)")
     g.add_argument("--once", action="store_true", help="Exit after the final fit")
     g.add_argument("--quiet", action="store_true")
 
@@ -114,6 +130,9 @@ def main(argv=None):
         cfg = FitConfig(phases=parse_phase_list(args.phases), wind_speeds=parse_grid(args.wind_speeds),
                         phi_grid=parse_grid(args.phi_grid), d0=d0, imu_offset=not args.no_imu_offset,
                         elevon_freestream=not args.no_elevon_freestream, mass=args.mass, inertia=tuple(args.inertia))
+        prime_phases = parse_phase_list(args.prime_phases) if args.prime else set()
+        if prime_phases and args.prime_mode == "joint":
+            cfg.phases = set(cfg.phases) | set(prime_phases)  # the primer's samples are always fitted
     except ValueError as e:
         p.error(str(e))
 
@@ -123,6 +142,7 @@ def main(argv=None):
     logger = (lambda *a: None) if args.quiet else (lambda *a: print(*a, file=sys.stderr, flush=True))
     out = open(args.out, "a") if args.out else None
     done = {"final": False}
+    pipe_ref = {}  # the pipeline, for the plots of a fit
 
     uplink = None
     if args.uplink:
@@ -143,6 +163,15 @@ def main(argv=None):
             out.flush()
         else:
             print(line, flush=True)
+        if args.plots:
+            try:
+                from . import plots
+                paths = plots.save(pipe_ref["pipe"].est, res, None if args.plots == "show" else args.plots,
+                                   kind=f"{kind}_{t:.0f}s")
+                if paths:
+                    logger(f"plots: {', '.join(paths)}")
+            except ImportError as e:
+                logger(f"WARNING: no plots ({e})")
         if kind in ("final", "end"):
             done["final"] = True
 
@@ -152,13 +181,48 @@ def main(argv=None):
     def make(units):
         est = Estimator(cfg, mode=mode, wind=args.wind, refine=args.refine, log=logger,
                         wind_from_deg=args.wind_dir, max_dir_change=args.max_dir_change or None)
-        return Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup,
-                        tracker=tracker, on_result=on_result, uplink=uplink, log=logger)
+        if prime_lab is not None and args.prime_mode == "joint":
+            est.set_prime(prime_lab, prime_sig)
+        pipe_ref["pipe"] = Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup,
+                                    tracker=tracker, on_result=on_result, uplink=uplink, log=logger)
+        return pipe_ref["pipe"]
+
+    #%% primer
+    prime_lab = prime_sig = None
+    if args.prime:
+        import numpy as np
+        mk = lambda est, units, tr: Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup, tracker=tr,
+                                             on_result=lambda *a: None, uplink=None, log=lambda *a: None)
+        parts = []
+        for path in args.prime:
+            try:
+                parts.append(Prime.load_prime(path, sorted(prime_phases, key=PHASES.index), mk, Units.Units(),
+                                              lambda prm: Units.Units.from_header(prm, **fallback), log=logger,
+                                              batch=args.batch, min_height=args.min_height))
+            except (OSError, ValueError, ImportError) as e:
+                p.error(f"--prime {path}: {e}")
+        parts = [(l, s) for l, s in parts if len(l)]
+        if not parts:
+            p.error("--prime: no samples in the primer phases " + ",".join(sorted(prime_phases)))
+        prime_lab = np.concatenate([l for l, _ in parts])
+        prime_sig = {k: np.concatenate([s[k] for _, s in parts]) for k in parts[0][1]}
+        if args.prime_save:
+            Prime.save_prime(args.prime_save, prime_lab, prime_sig)
+            logger(f"primer saved to {args.prime_save}")
+        if args.prime_mode == "fix":
+            pres = Prime.fit_prime(cfg, prime_lab, prime_sig, refine=args.refine)
+            if pres is None:
+                p.error("--prime: too few primer samples to fit")
+            cfg.fixed = Prime.moment_actuation(pres)
+            logger(f"\n[primer] fit on the primer alone (no wind), its {len(cfg.fixed)} moment actuation terms are "
+                   f"fixed in the flight's fit:\n{pres.summary()}")
 
     #%% understand header and units
     t0 = time.perf_counter()
     if args.log:
-        source = BflSource(args.log, make(Units.Units()).names, batch=args.batch, crop=args.crop)
+        source = BflSource(args.log, make(Units.Units()).names, batch=args.batch, crop=args.crop, log_id=args.log_id)
+        if source.n_logs > 1:
+            logger(f"{args.log}: {source.n_logs} logs, replayed one after the other")
         units = Units.Units.from_header(source.params, **fallback)
     else:
         params = {}

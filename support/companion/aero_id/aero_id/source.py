@@ -125,19 +125,30 @@ class CsvSource:
 
 
 class BflSource:
-    """Replay a .BFL with indiflight_log_tools (raw blackbox_decode values = bbstream values)."""
+    """Replay a .BFL with indiflight_log_tools (raw blackbox_decode values = bbstream values). log_id None: all
+    logs of the file one after the other, as bbstream streams them (a log whose time restarts starts a new fit
+    in the Pipeline; a log that continues the time, e.g. after a logging restart in flight, goes into the same
+    fit). The header values are those of the first log."""
 
-    def __init__(self, path, names, batch=64, log_id=1, crop=None):
+    def __init__(self, path, names, batch=64, log_id=None, crop=None):
         from indiflight_log_tools import IndiflightLog
-        self.log = IndiflightLog(path, logId=log_id)
-        self.params = self.log.parameters
-        raw = self.log.raw
-        cols = {c.strip(): c for c in raw.columns}
-        n = len(raw)
-        self.data = np.column_stack([raw[cols[nm]].to_numpy(dtype=float) if nm in cols else np.full(n, np.nan)
-                                     for nm in names])
-        if "loopIteration" in names and "loopIteration" not in cols and raw.index.name == "loopIteration":
-            self.data[:, names.index("loopIteration")] = raw.index.to_numpy(dtype=float)
+        ids = [log_id] if log_id is not None else list(range(1, count_logs(path) + 1)) or [1]
+        parts = []
+        self.params = None
+        for i in ids:
+            log = IndiflightLog(path, logId=i)
+            if self.params is None:
+                self.params = log.parameters
+            raw = log.raw
+            cols = {c.strip(): c for c in raw.columns}
+            n = len(raw)
+            d = np.column_stack([raw[cols[nm]].to_numpy(dtype=float) if nm in cols else np.full(n, np.nan)
+                                 for nm in names])
+            if "loopIteration" in names and "loopIteration" not in cols and raw.index.name == "loopIteration":
+                d[:, names.index("loopIteration")] = raw.index.to_numpy(dtype=float)
+            parts.append(d)
+        self.n_logs = len(ids)
+        self.data = np.vstack(parts)
         if crop is not None:  # (start, end) in s from the first sample, as IndiflightLog(resetTime=True)
             t = self.data[:, names.index("time")] * 1e-6
             t = t - t[0]
@@ -147,3 +158,9 @@ class BflSource:
     def __iter__(self):
         for k in range(0, len(self.data), self.batch):
             yield self.data[k:k + self.batch]
+
+
+def count_logs(path):
+    """Number of logs in a .BFL (each starts with the blackbox header's first line)."""
+    with open(path, "rb") as f:
+        return f.read().count(b"H Product:Blackbox flight data recorder")

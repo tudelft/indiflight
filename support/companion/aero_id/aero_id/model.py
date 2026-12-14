@@ -147,6 +147,7 @@ class FitConfig:
     elevon_freestream: bool = True
     mass: float = 0.564
     inertia: tuple = (5.73e-3, 1.35e-3, 5.43e-3)
+    fixed: dict = None                  # parameter name (act_param_names() or AERO_NAMES) -> value, not fitted
 
 
 class Statistics:
@@ -202,6 +203,8 @@ class Statistics:
             nB = np.zeros_like(vB0)
         else:
             nB = quat_rotate_inv(q, np.broadcast_to(wind_dir, vB0.shape).copy())
+        if 'calm' in s:  # samples with known zero wind (a primer flown indoors): the airspeed is the ground speed
+            nB = nB * (1. - s['calm'])[:, None]
         vB = vB0[None] - self.Vw[:, None, None] * nB[None]        # (Nv, N, 3)
         O = s['O']
         V2 = np.sum(vB ** 2, axis=2)                                # (Nv, N)
@@ -309,6 +312,18 @@ class Statistics:
             idx.append(np.array(cols))
         return idx, n_act + N_AERO, names
 
+    def _fixed_vector(self, n_par):
+        """(mask, values) over the global parameters for cfg.fixed."""
+        fm, fv = np.zeros(n_par, bool), np.zeros(n_par)
+        if self.cfg.fixed:
+            names = self._layout()[2] + AERO_NAMES
+            for k, v in self.cfg.fixed.items():
+                if k not in names:
+                    raise ValueError(f"fixed parameter {k!r} is not in the model")
+                i = names.index(k)
+                fm[i], fv[i] = True, float(v)
+        return fm, fv
+
     def _solve_batch(self, grams, wts, layout, n_par, final=False):
         """grams: per row (B, n, n). Returns theta (B, P), Hinv (B, P, P) or None, sse (B, 6), mean (B, 6)."""
         B = grams[0].shape[0]
@@ -319,6 +334,11 @@ class Statistics:
             nx = len(ix)
             H[:, ix[:, None], ix[None, :]] += wts[r] ** 2 * G[:, :nx, :nx]
             b[:, ix] += wts[r] ** 2 * G[:, :nx, nx]
+        fm, fv = self._fixed_vector(n_par)
+        if fm.any():  # fixed parameters: their part moves to the right-hand side, they drop out of the solve
+            b -= H[:, :, fm] @ fv[fm]
+            H[:, fm, :] = 0.
+            H[:, :, fm] = 0.
         dg = np.diagonal(H, axis1=1, axis2=2)
         ok = np.all(dg > 0, axis=0)
         th = np.full((B, n_par), np.nan)
@@ -332,6 +352,10 @@ class Statistics:
             Hinv[:, ok[:, None] & ok[None, :]] = (Hs_inv * s[:, :, None] * s[:, None, :]).reshape(B, -1)
         else:
             th[:, ok] = np.linalg.solve(Hs + 1e-12 * np.eye(Hs.shape[1]), (b[:, ok] * s)[..., None])[..., 0] * s
+        th[:, fm] = fv[fm]
+        if Hinv is not None:
+            Hinv[:, fm, :] = 0.
+            Hinv[:, :, fm] = 0.
         th0 = np.nan_to_num(th)
         sse = np.zeros((B, 6))
         mean = np.zeros((B, 6))
@@ -397,7 +421,7 @@ class Statistics:
                 d0, d0_src = d0_new, "auto (pitch actuation)"
         grams = [self._row_gram(r, Gff[r], Gaf_i[r], Gaa_i[r], d0) for r in range(6)]
         n_obs = 6 * N
-        n_ident = int(np.isfinite(th).sum())
+        n_ident = int(np.isfinite(th).sum() - self._fixed_vector(n_par)[0].sum())
         ee = max(float(np.sum(wts ** 2 * sse)), 0.)
         s2 = ee / max(n_obs - n_ident, 1)
         th_std = np.sqrt(np.clip(np.diag(Hinv) * s2, 0., None))

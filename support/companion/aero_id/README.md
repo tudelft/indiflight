@@ -112,6 +112,9 @@ python -m aero_id --log LOG00001.BFL --wind-mode global
 python -m aero_id --log LOG00001.BFL --wind-mode spin
 python -m aero_id --log LOG00001.BFL --wind 0 3               # wind fixed (tests; 0 0 indoors)
 python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc_phase: crop by hand
+python -m aero_id --log LOG00001.BFL --plots plots/           # plus PNGs of every fit (needs matplotlib)
+python -m aero_id --log LOG00001.BFL --prime INDOOR_PROBER.BFL --prime-save primer.npz   # primer, see below
+python -m aero_id --log LOG00001.BFL --plots show             # the same in interactive windows (zoom, pan)
 ```
 
 - **Header values.** `acc_1G`, `blackbox_high_resolution`, `motorOutput` and `acc_lpf_hz` are not in the CSV. When streaming, they come from the CSV that `bbstream_cli -H` writes (`--params`, rewritten for every header). With `--log` they come from the log's own header. Without either, give `--acc-1g`, `--high-res` and `--acc-lpf-hz`.
@@ -140,6 +143,11 @@ python -m aero_id --log LOG00048_autoId.BFL --crop 20 90      # a log without fc
 | `--d0` | `auto` | or two angles in rad |
 | `--filter-hz` | 10 | low-pass of all signals |
 | `--uplink TTY` | off | send the final fit to the FC, see "Return path" in `../README.md` |
+| `--plots DIR` | off | `show`: interactive windows (the time axes of all windows zoom together; the processing waits until they are closed). Else PNGs of every fit, `DIR/<kind>_<time>s_*.png`, from the samples of the fit phases (needs matplotlib, imported only then): `rows` (target and model over time, R² also after a 2 Hz zero-phase low-pass of both), `contributions` (the model split into rotors w², elevon prop wash w² d, elevon freestream Ce, Phi aero, the rest), `airspeed` (ground and air speed, body airspeed, angle of attack, elevons with d0), `residuals` (against airspeed) and `cost` (coarse wind speed x phi grid) |
+| `--prime FILE` | off | primer: a log with known zero wind (prober and recovery flown indoors), .BFL or the .npz of `--prime-save`; repeatable. In free flight the controller makes most of the moment excitation itself (gusts, noise), which biases the moment actuation; the prober excites open loop. See `aero_id/prime.py` |
+| `--prime-mode` | `fix` | `fix`: the moment actuation terms (Mx, My, Mz rows) and so d0 come from a fit on the primer alone and are fixed in the flight's fit, which has only the flight's samples (forces, IMU offset, Phi, Ce_m, Ce_n, wind, phi). `joint`: the primer samples go into the flight's fit, with airspeed = ground speed; in the SIL their high body rates (throw recovery) pulled phi from 0.32 to 0.19 and the wind by 5 % |
+| `--prime-phases` | `probing,recovery` | phases of the primer that are used |
+| `--prime-save NPZ` | | save the primer samples (filtered, labelled; numpy only) for the companion, which has no indiflight_log_tools |
 | `--post-pause S` | 2 | `--csv`: no rows for S seconds = the log ended: the 'post' fit (on everything, not uplinked). 0: only at a disarmed row or the end of the stream |
 
 **Phases** come from the `fc_phase` log field (`blackbox.c`, `blackboxFcPhase()`) and `tt_active`:

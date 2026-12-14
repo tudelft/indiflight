@@ -153,7 +153,10 @@ on all fit phases), `spin` (as global, wind from the spin phase only) and `--win
 (grid, 2-D quadratic vertex, finer grids, exact fit at the vertex). Only `direction` builds the coarse
 grid's Gram matrices live after the lock (with a chunked catch-up of the buffer), so its fit computes
 only the refinement levels. If the `wind_state` bits change, update `WIND_SAMPLING`/`WIND_VALID` in
-`pipeline.py`. The final fit runs at the falling
+`pipeline.py`. `--prime` (`aero_id/prime.py`) adds a log with known zero wind (indoor prober + recovery):
+`fix` (default) fixes the moment actuation terms from a fit on it alone, `joint` fits its samples (flag `calm`:
+airspeed = ground speed) with the flight's; fixed parameters are `FitConfig.fixed` (solved on the right-hand side
+in `_solve_batch()`). The final fit runs at the falling
 edge of WAYPOINT_MODE in `fc_phase`. The accelerometer is `accSmooth` (onboard PT2 at `acc_lpf_hz`
 before the blackbox decimation, so no aliased vibration); all other channels get the same PT2 in
 `aero_id/filters.py`, then the 10 Hz Butterworth. The README has the step-by-step data flow per mode. d0 comes from the pitch actuation (`-k_m / kd_m` of the My row,

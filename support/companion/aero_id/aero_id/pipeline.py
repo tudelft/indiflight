@@ -71,6 +71,17 @@ class Estimator:
         self.refine = refine
         self.log = log
         self.fs = None
+        self.prime = []  # primer samples (set_prime()): put back into the buffer at every reset
+        self.reset()
+
+    def set_prime(self, labels, sig):
+        """Primer samples (e.g. prober and recovery flown indoors, from load_prime()): they go into every fit,
+        before the flight's own samples; samples with sig['calm'] = 1 have no wind (airspeed = ground speed)."""
+        labels = np.asarray(labels, dtype=np.int8)
+        n = len(labels)
+        sig = dict(sig)
+        sig.setdefault('calm', np.ones(n))
+        self.prime = [self._entry(labels, sig)] if n else []
         self.reset()
 
     def reset(self):
@@ -84,6 +95,8 @@ class Estimator:
         self.live = None          # Statistics of the coarse grid along the locked direction
         self.backlog = []         # buffer entries from before the lock, not yet in self.live
         self.drift_warned = False
+        for entry in self.prime:
+            self._append(entry)
         if self.mode == "direction" and self.wind_from_deg is not None:
             self._lock(self.wind_from_deg, "--wind-dir", quiet=True)
 
@@ -133,15 +146,29 @@ class Estimator:
 
     # --- buffer ----------------------------------------------------------------------------------
 
+    def _entry(self, labels, s):
+        """A buffer entry: the signals in float32; the time 't' (only for the plots, nan if not given) in float64,
+        float32 would round it to ms; 'calm' (1: no wind, a primer flown indoors; default 0)."""
+        n = len(labels)
+        s = dict(s)
+        s.setdefault('t', np.full(n, np.nan))
+        s.setdefault('calm', np.zeros(n))
+        return (np.asarray(labels).astype(np.int8),
+                {k: np.asarray(s[k]).astype(np.float64 if k == "t" else np.float32) for k in self.KEYS + ("t", "calm")})
+
+    def _append(self, entry):
+        lab = entry[0]
+        for p in np.unique(lab):
+            self.count[p] += int(np.sum(lab == p))
+        self.buffer.append(entry)
+        self.buffered += len(lab)
+
     def add(self, labels, s):
         keep = labels >= 0
         if not keep.any():
             return
-        for p in np.unique(labels[keep]):
-            self.count[p] += int(np.sum(labels == p))
-        entry = (labels[keep].astype(np.int8), {k: s[k][keep].astype(np.float32) for k in self.KEYS})
-        self.buffer.append(entry)
-        self.buffered += int(keep.sum())
+        entry = self._entry(labels[keep], {k: v[keep] for k, v in s.items() if k in self.KEYS + ("t", "calm")})
+        self._append(entry)
         if self.live is not None:  # same float32 values as the buffer: identical to a rebuild from it
             self._live_add(*entry)
             self._catch_up(min(self.catchup, len(self.backlog)))
@@ -152,11 +179,19 @@ class Estimator:
             return
         if len(self.buffer) > 1:  # merge once, so that chunks are long
             labs = np.concatenate([lab for lab, _ in self.buffer])
-            sig = {k: np.concatenate([s[k] for _, s in self.buffer]) for k in self.KEYS}
+            sig = {k: np.concatenate([s[k] for _, s in self.buffer]) for k in self.buffer[0][1]}
             self.buffer = [(labs, sig)]
         labs, sig = self.buffer[0]
         for a in range(0, len(labs), ch):
             yield labs[a:a + ch].astype(int), {k: v[a:a + ch].astype(float) for k, v in sig.items()}
+
+    def samples(self):
+        """All buffered samples: labels (N,) and the signals (float32; 't' float64 if it was given)."""
+        if not self.buffer:
+            return np.zeros(0, dtype=np.int8), {}
+        for _ in self._buffer_chunks(ch=1 << 62):  # merges the buffer
+            break
+        return self.buffer[0]
 
     def _from_buffer(self, cfg, wdir, phases=None):
         """Statistics from the buffer; only the samples of `phases` (default: all)."""
@@ -462,7 +497,7 @@ class Pipeline:
         valid = t >= self.t_warm
         self.t_prev = t[-1]
 
-        s = dict(O=y[:, _CH['O']], Odot=yd[:, _CH['O']], acc=y[:, _CH['acc']], w=y[:, _CH['w']],
+        s = dict(t=t, O=y[:, _CH['O']], Odot=yd[:, _CH['O']], acc=y[:, _CH['acc']], w=y[:, _CH['w']],
                  wdot=yd[:, _CH['w']], d=y[:, _CH['d']], dd=yd[:, _CH['d']], ddd=ydd[:, _CH['d']],
                  q=y[:, _CH['q']], v=y[:, _CH['v']])
         fc_phase = np.nan_to_num(block[:, self.slices['fc_phase']][:, 0])
