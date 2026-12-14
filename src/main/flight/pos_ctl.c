@@ -133,12 +133,12 @@ static biquadFilter_t posVelFilter[3];
 #define POSITION_WAYPOINT_COUNT 16
 static const positionWaypoint_t positionWaypoints[POSITION_WAYPOINT_COUNT] = { 
     // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 10.f, .heading = DEGREES_TO_RADIANS(161.f) },
-    // { .location = { .V = { .X = 0.f,  .Y =  100.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 100.f, .Y =  100.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 100.f, .Y = -100.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 0.f,  .Y = -100.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 20.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f, .heading = -1.f },
+    // { .location = { .V = { .X = 0.f,  .Y =  100.f, .Z = -35.f } }, .tolerance = 30.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 100.f, .Y =  100.f, .Z = -35.f } }, .tolerance = 30.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 100.f, .Y = -100.f, .Z = -35.f } }, .tolerance = 30.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 0.f,  .Y = -100.f, .Z = -35.f } }, .tolerance = 30.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 30.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    // { .location = { .V = { .X = 0.f,  .Y =    0.f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 30.f, .velocityLimit = 5.f, .heading = -1.f },
 
     // the long range plan that was here (first waypoint at y = 20 m): positionWaypointsAero below
 
@@ -189,12 +189,12 @@ static const positionWaypoint_t positionWaypointsLong[POSITION_WAYPOINT_COUNT] =
 // into the wind. Headings as given.
 static const positionWaypoint_t positionWaypointsAero[] = {
     { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 5.0f, .heightTolerance = 5.0f, .velocityLimit = 4.f,  .heading = DEGREES_TO_RADIANS(161.f) },
-    { .location = { .V = { .X = -94.55f, .Y =  32.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X = -62.00f, .Y = 127.11f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X = 127.11f, .Y =  62.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X =  94.55f, .Y = -32.56f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 25.f, .heightTolerance = 20.f, .velocityLimit = 25.f, .heading = -1.f },
-    { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 20.f, .velocityLimit = 5.f,  .heading = -1.f },
+    { .location = { .V = { .X = -94.55f, .Y =  32.56f, .Z = -35.f } }, .tolerance = 35.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X = -62.00f, .Y = 127.11f, .Z = -35.f } }, .tolerance = 35.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X = 127.11f, .Y =  62.00f, .Z = -35.f } }, .tolerance = 35.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X =  94.55f, .Y = -32.56f, .Z = -35.f } }, .tolerance = 35.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 35.f, .heightTolerance = 30.f, .velocityLimit = 25.f, .heading = -1.f },
+    { .location = { .V = { .X =   0.00f, .Y =   0.00f, .Z = -35.f } }, .tolerance = 1.0f, .heightTolerance = 30.f, .velocityLimit = 5.f,  .heading = -1.f },
 };
 
 typedef struct positionWaypointPlan_s {
