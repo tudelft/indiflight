@@ -987,8 +987,9 @@ void posGetVelSpNedFromPosSp(void) {
 //   turned more than POS_TURN_ORBIT_DEG towards the same setpoint, the speed is no longer kept
 //   (normal velocity control, which brakes) until the position setpoint moves.
 // - along n: the lateral part of the setpoint, with the course error clamped to 90 deg (a setpoint
-//   behind the craft is a turn, not a stop) and at least the current speed, so the turn is flown at
-//   the lateral acceleration limit (turn rate = position_max_horizontal_accel / speed).
+//   behind the craft is a turn, not a stop) and at least the current speed (limited like along by the
+//   turn circle), so the turn is flown at the lateral acceleration limit (turn rate =
+//   position_max_horizontal_accel / speed).
 // The turn direction is latched while the setpoint is more than POS_TURN_LATCH_DEG off course, so
 // it doesn't flip near 180 deg. Ground speed, not airspeed: turning downwind at constant ground
 // speed still loses airspeed. Not applied to arrest motion, stick control or the trajectory tracker.
@@ -1066,7 +1067,9 @@ static void posTurnKeepSpeed(const fp_vector_t *posError)
     const float offCourse = constrainf(error / DEGREES_TO_RADIANS(POS_TURN_ALIGN_DEG), 0.f, 1.f);
     const float along = MAX(spSpeed * cos_approx(errorClamped),
                             commanded + MAX(keep - commanded, 0.f) * offCourse);
-    const float right = turnDir * MAX(spSpeed, speed) * sin_approx(errorClamped);
+    // at most the speed whose turn circle reaches the setpoint, like along: with the current speed the
+    // setpoint keeps its magnitude and the craft orbits a waypoint it overshot (a hold waypoint)
+    const float right = turnDir * MAX(spSpeed, MIN(speed, keep)) * sin_approx(errorClamped);
 
     posSpNed.vel.V.X = along * tX - right * tY;
     posSpNed.vel.V.Y = along * tY + right * tX;
