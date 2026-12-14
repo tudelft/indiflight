@@ -139,7 +139,7 @@ set small_angle = 20   # angle at which to deny arming
 # scheduling
 set pid_process_denom = 8       # relative to imu
 set ahrs_process_denom = 8      # relative to imu
-set nn_rate_denom = 2           # relative to pid
+#set nn_rate_denom = 2           # relative to pid
 set blackbox_sample_rate = 1/4  # relative to pid
 
 # ekf (these are the defaults) source 0: pi, 1: uros, 2: gps
@@ -191,7 +191,7 @@ set simplified_dterm_filter = OFF
 
 rateprofile 0
 
-set rateprofile_name = velocidrone
+set rateprofile_name = velocid
 set thr_mid = 50
 set thr_expo = 0
 set rates_type = ACTUAL
@@ -469,15 +469,15 @@ positionprofile 0
 ## ----- DANGERZONE
 
 # catapult
-set catapult_target_altitude = 350
-set catapult_target_x_ned = 0
-set catapult_target_y_ned = 0
-set catapult_rotation_roll = 300
-set catapult_rotation_pitch = 300
-set catapult_rotation_yaw = 100
-set catapult_rotation_randomize = 0
-set catapult_rotation_time = 150
-set catapult_upwards_accel = 20
+# set catapult_target_altitude = 350
+# set catapult_target_x_ned = 0
+# set catapult_target_y_ned = 0
+# set catapult_rotation_roll = 300
+# set catapult_rotation_pitch = 300
+# set catapult_rotation_yaw = 100
+# set catapult_rotation_randomize = 0
+# set catapult_rotation_time = 150
+# set catapult_upwards_accel = 20
 
 # throw to arm
 set throw_to_arm_acc_high = 20
@@ -548,15 +548,15 @@ set learner_apply_hover_rotation = 0
 
 ## ----- ONSCREEN DISPLAY
 
-set osd_rssi_pos = 2080
-set osd_ah_sbar_pos = 2286
-set osd_ah_pos = 2158
-set osd_mah_drawn_pos = 2528
-set osd_avg_cell_voltage_pos = 2552
-set osd_rtc_date_time_pos = 2091
-set osd_log_status_pos = 2540
-set osd_canvas_width = 30
-set osd_canvas_height = 13
+# set osd_rssi_pos = 2080
+# set osd_ah_sbar_pos = 2286
+# set osd_ah_pos = 2158
+# set osd_mah_drawn_pos = 2528
+# set osd_avg_cell_voltage_pos = 2552
+# set osd_rtc_date_time_pos = 2091
+# set osd_log_status_pos = 2540
+# set osd_canvas_width = 30
+# set osd_canvas_height = 13
 
 
 ## ----- LED STRIP, BEEPER, BEACON

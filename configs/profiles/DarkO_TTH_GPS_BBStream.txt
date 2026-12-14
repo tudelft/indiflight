@@ -98,19 +98,17 @@ set serialrx_provider = CRSF
 map AETR1234
 
 # switch configs
-aux 0 0 1 1700 2100 0 0
-aux 1 1 3 900 1300 0 0 ## ANGLE
-aux 2 2 3 1300 2100 0 0 ## HORIZON
-aux 3 55 0 1700 2100 0 0 ## POSITION
-#aux 3 58 3 1300 2100 0 0 ## LEARNER
-#aux 5 60 3 1700 2100 0 0 ## NN
-aux 4 61 7 1700 2100 0 0 ## reset home
-aux 5 36 2 1700 2100 0 0 ## PREARM
-# 3-way selector on aux channel 6: OFF / TRAJECTORY (spin 2 turns each way, then hold) / WAYPOINT.
-# Both need POSITION. Passing through TRAJECTORY does nothing (engages after 0.5 s, pos_ctl.c)
-#aux 6 13 6 1700 2100 0 0 ## BEEPER
-aux 6 63 6 1300 1700 0 0 ## TRAJECTORY
-aux 7 62 6 1700 2100 0 0 ## WAYPOINT
+aux  0 0  1 1700 2100 0 0  ## ARM
+aux  1 1  5  900 1700 0 0  ## ANGLE on right slider
+aux  2 2  5 1700 2100 0 0  ## HORIZON on right slider
+aux  3 62 6 1700 2100 0 0  ## WAYPOINT
+aux  4 55 0 1700 2100 0 0  ## POSITION
+aux  5 58 3 1300 2100 0 0  ## LEARNER
+aux  6 61 7 1700 2100 0 0  ## RESET_HOME
+aux  7 36 2 1700 2100 0 0  ## PREARM
+aux  8 56 3 1700 2100 0 0  ## THROW TO ARM
+aux  9 63 6 1300 1700 0 0  ## TRAJECTORY
+aux 10 13 4 1700 2100 0 0  ## BEEPER on left slider
 
 # blackbox config
 set blackbox_mode = NORMAL
@@ -163,7 +161,7 @@ set small_angle = 20   # angle at which to deny arming
 # scheduling
 set pid_process_denom = 8       # relative to imu
 set ahrs_process_denom = 8      # relative to imu
-set nn_rate_denom = 2           # relative to pid
+#set nn_rate_denom = 2           # relative to pid
 set blackbox_sample_rate = 1/4  # relative to pid
 
 # ekf (these are the defaults) source 0: pi, 1: uros, 2: gps
@@ -250,7 +248,7 @@ set simplified_dterm_filter = OFF
 
 rateprofile 0
 
-set rateprofile_name = velocidrone
+set rateprofile_name = velocid
 set thr_mid = 50
 set thr_expo = 0
 set rates_type = ACTUAL
@@ -535,15 +533,15 @@ positionprofile 0
 ## ----- DANGERZONE
 
 # catapult
-set catapult_target_altitude = 350
-set catapult_target_x_ned = 0
-set catapult_target_y_ned = 0
-set catapult_rotation_roll = 300
-set catapult_rotation_pitch = 300
-set catapult_rotation_yaw = 100
-set catapult_rotation_randomize = 0
-set catapult_rotation_time = 150
-set catapult_upwards_accel = 20
+# set catapult_target_altitude = 350
+# set catapult_target_x_ned = 0
+# set catapult_target_y_ned = 0
+# set catapult_rotation_roll = 300
+# set catapult_rotation_pitch = 300
+# set catapult_rotation_yaw = 100
+# set catapult_rotation_randomize = 0
+# set catapult_rotation_time = 150
+# set catapult_upwards_accel = 20
 
 # throw to arm
 set throw_to_arm_acc_high = 20
@@ -614,15 +612,15 @@ set learner_apply_hover_rotation = 0
 
 ## ----- ONSCREEN DISPLAY
 
-set osd_rssi_pos = 2080
-set osd_ah_sbar_pos = 2286
-set osd_ah_pos = 2158
-set osd_mah_drawn_pos = 2528
-set osd_avg_cell_voltage_pos = 2552
-set osd_rtc_date_time_pos = 2091
-set osd_log_status_pos = 2540
-set osd_canvas_width = 30
-set osd_canvas_height = 13
+# set osd_rssi_pos = 2080
+# set osd_ah_sbar_pos = 2286
+# set osd_ah_pos = 2158
+# set osd_mah_drawn_pos = 2528
+# set osd_avg_cell_voltage_pos = 2552
+# set osd_rtc_date_time_pos = 2091
+# set osd_log_status_pos = 2540
+# set osd_canvas_width = 30
+# set osd_canvas_height = 13
 
 
 ## ----- LED STRIP, BEEPER, BEACON
