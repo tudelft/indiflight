@@ -93,6 +93,13 @@ ballooned 30 to 120 m in the turns of the aero plan (`support/simulation/tagWayp
 Don't build a sim craft from `TailsitterPhi`; it stays for the log analysis scripts
 (`support/LogAnalysis/`), which evaluate fitted prop wash models.
 
+The FC's INDI models the same thing: servo effectiveness `cd (omega^2 + indi_tails_freestream V^2)`,
+and `0.5 rho A_prop / k` (default 5491 for 5" and k = 1.413e-6) is exactly the ratio of
+`elevonFreestreamFromPropwash()`. If a sim craft gets another prop or k, the profile value no longer
+matches it; an applied companion model brings its own ratio (`ext_model_use_elevon`).
+`windSpinTailsitterSim.py --elevon-freestream-scale F` scales the craft's freestream term to test a
+wrong profile value (`support/simulation/tagWaypointRepro.md`).
+
 ## Learner build flags that override the profile
 
 These flags are set in the profile build-flag headers (for example HexDemo):

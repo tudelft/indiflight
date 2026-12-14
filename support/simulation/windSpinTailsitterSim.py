@@ -70,6 +70,7 @@ if __name__=="__main__":
     parser.add_argument("--catapult", required=False, action="store_true", help="Use catapult (sil-only)")
     parser.add_argument("--throw", required=False, action="store_true", help="Use throwing")
     parser.add_argument("--learn", required=False, action="store_true", help="Learn after throw/catapult (sil-only)")
+    parser.add_argument("--elevon-freestream-scale", required=False, type=float, default=1., metavar="F", help="Scale the elevon freestream effectiveness of the craft (1: elevonFreestreamFromPropwash, the ratio 5491 of indi_tails_freestream)")
     parser.add_argument("--wind", required=False, nargs=3, type=float, default=[0., 3., 0.], metavar=("N", "E", "D"), help="Wind velocity in NED, m/s (where the air moves TO)")
     parser.add_argument("--spin-period", required=False, type=float, default=10., help="Seconds per revolution (rounded to steps of 100/n s, i.e. n key presses)")
     parser.add_argument("--spin-revs", required=False, type=float, default=1.5, help="Revolutions per spin direction")
@@ -183,7 +184,7 @@ if __name__=="__main__":
 
     tail.setPhiModel(phi, Phi)
     tail.setWind(args.wind)
-    tail.setElevonModel(cd, cdd, cddd, elevonFreestreamFromPropwash(cd, k=1.413e-06), d0)
+    tail.setElevonModel(cd, cdd, cddd, args.elevon_freestream_scale * elevonFreestreamFromPropwash(cd, k=1.413e-06), d0)
 
     tail.setRotor(0, X=[1.104e-02, -1.064e-01, -7.000e-02], ax=[1.558e-01, 0.000e+00, -9.878e-01], k=1.413e-06, cm=-6.938e-04, wmax=3000., tau=0.03, kESC=0.5, I=2.842e-6) # RR
     tail.setRotor(1, X=[1.104e-02, +1.064e-01, -7.000e-02], ax=[1.558e-01, 0.000e+00, -9.878e-01], k=1.413e-06, cm=+6.938e-04, wmax=3000., tau=0.03, kESC=0.5, I=2.842e-6) # FR

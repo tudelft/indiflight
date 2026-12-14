@@ -174,6 +174,7 @@
 #define PARAM_NAME_INDI_TAILS_CXD           "indi_tails_cxd"
 #define PARAM_NAME_INDI_TAILS_CMD           "indi_tails_cmd"
 #define PARAM_NAME_INDI_TAILS_CND           "indi_tails_cnd"
+#define PARAM_NAME_INDI_TAILS_FREESTREAM    "indi_tails_freestream"
 #define PARAM_NAME_INDI_USE_MOTOR_LEAD_LAG "indi_use_motor_lead_lag"
 #define PARAM_NAME_INDI_ACT_TIME_CONSTANT_TRUE_MS "indi_act_time_constant_true_ms"
 #define PARAM_NAME_INDI_ACT_TIME_CONSTANT_DES_MS "indi_act_time_constant_des_ms"
@@ -277,6 +278,7 @@
 #define PARAM_NAME_EXT_MODEL_SWITCH_DF "ext_model_switch_df"
 #define PARAM_NAME_EXT_MODEL_WAYPOINTS "ext_model_waypoints"
 #define PARAM_NAME_EXT_MODEL_USE_PHI "ext_model_use_phi"
+#define PARAM_NAME_EXT_MODEL_USE_ELEVON "ext_model_use_elevon"
 #endif
 
 #ifdef USE_LEARNER

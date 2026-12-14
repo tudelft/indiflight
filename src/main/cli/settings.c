@@ -1351,6 +1351,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_INDI_TAILS_CXD          ,              VAR_INT16 | PROFILE_INDI_VALUE | MODE_ARRAY, .config.array.length = 2,     PG_INDI_PROFILE, offsetof(indiProfile_t, tails_cxd) },
     { PARAM_NAME_INDI_TAILS_CMD          ,              VAR_INT16 | PROFILE_INDI_VALUE | MODE_ARRAY, .config.array.length = 2,     PG_INDI_PROFILE, offsetof(indiProfile_t, tails_cmd) },
     { PARAM_NAME_INDI_TAILS_CND          ,              VAR_INT16 | PROFILE_INDI_VALUE | MODE_ARRAY, .config.array.length = 2,     PG_INDI_PROFILE, offsetof(indiProfile_t, tails_cnd) },
+    { PARAM_NAME_INDI_TAILS_FREESTREAM   ,              VAR_UINT16 | PROFILE_INDI_VALUE, .config.minmaxUnsigned = { 0, 50000 }, PG_INDI_PROFILE, offsetof(indiProfile_t, tails_freestream) },
     { PARAM_NAME_INDI_USE_MOTOR_LEAD_LAG,               VAR_UINT8 | PROFILE_INDI_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_INDI_PROFILE, offsetof(indiProfile_t, useMotorLeadLag) },
     { PARAM_NAME_INDI_ACT_TIME_CONSTANT_TRUE_MS,        VAR_UINT8 | PROFILE_INDI_VALUE | MODE_ARRAY, .config.array.length = MAXU, PG_INDI_PROFILE, offsetof(indiProfile_t, actTimeConstTrueMs) }, 
     { PARAM_NAME_INDI_ACT_TIME_CONSTANT_DES_MS,         VAR_UINT8 | PROFILE_INDI_VALUE | MODE_ARRAY, .config.array.length = MAXU, PG_INDI_PROFILE, offsetof(indiProfile_t, actTimeConstDesMs) }, 
@@ -1455,6 +1456,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_EXT_MODEL_SWITCH_DF,       VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, switch_df) },
     { PARAM_NAME_EXT_MODEL_WAYPOINTS,       VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, waypoints) },
     { PARAM_NAME_EXT_MODEL_USE_PHI,         VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, use_phi) },
+    { PARAM_NAME_EXT_MODEL_USE_ELEVON,      VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 1 }, PG_EXT_MODEL_CONFIG, offsetof(extModelConfig_t, use_elevon) },
 #endif
 
 #ifdef USE_LEARNER

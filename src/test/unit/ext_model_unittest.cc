@@ -58,12 +58,12 @@ static void putF32(bytes &b, float f)
     for (int i = 0; i < 4; i++) b.push_back((u >> (8 * i)) & 0xFF);
 }
 
-// a plausible DarkO model, layout 2
+// a plausible DarkO model, layout 3
 static std::vector<float> goodParams(void)
 {
     return { 0.33f, 0.3106f, 0.04148f, 0.03603f, 0.04465f, -1.613e-4f, 1.355e-3f, -3.538e-3f, 1.951e-4f, 8.29e-4f,
              7.494e-4f, 4.093e-4f, 2.79e-3f, 1e-3f, -5e-4f, -0.36f, -0.15f, 2.2e-7f, 2.2e-7f, -1.4e-6f, -1.4e-6f,
-             0.564f, 5.73e-3f, 1.35e-3f, 5.43e-3f, 0.f, 3.f, 0.f, -0.012f, 0.003f };
+             0.564f, 5.73e-3f, 1.35e-3f, 5.43e-3f, 0.f, 3.f, 0.f, -0.012f, 0.003f, 2e-7f, 2e-7f, -1e-7f, 1e-7f };
 }
 
 static bytes block(const std::vector<float> &p, uint16_t flags = EXT_MODEL_FLAG_WIND | EXT_MODEL_FLAG_FINAL)
@@ -295,10 +295,10 @@ TEST_F(ExtModelTest, NotAppliedWhileDisarmed)
 // encoder and this parser must agree
 TEST_F(ExtModelTest, GoldenVectorFromThePythonEncoder)
 {
-    feed(fromHex("a50070404d010200341200021e00c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
+    feed(fromHex("a50070404d010300341200022200c3f5a83ef7069f3eefe6293d3194133debe2363da42229b9419ab13acadd67bbc2934c39"
                  "4051593a6273443a5197d6396fd8363b6f12833a6f1203baec51b8be9a9919be24396c3424396c34a2e7bbb5a2e7bbb54e62"
-                 "103fb9c2bb3b7cf2b03a24eeb13b0000edc4"));
-    feed(fromHex("a5011e404d0102003412010200000000404000000000a69b44bca69b443b03008fddaa1b"));
+                 "103fb9c2bb3b7cf2b03a24eeb13b00008a0d"));
+    feed(fromHex("a5012e404d0103003412010200000000404000000000a69b44bca69b443b95bf563495bf563495bfd6b395bfd6330300508eac52"));
     update();
     EXPECT_EQ(EXT_MODEL_STATUS_APPLIED, extModelStatus());
     EXPECT_EQ(0x1234, extModelId());
@@ -308,4 +308,34 @@ TEST_F(ExtModelTest, GoldenVectorFromThePythonEncoder)
     for (int i = 0; i < EXT_MODEL_N_PARAMS; i++) {
         EXPECT_FLOAT_EQ(p[i], m->p[i]) << "parameter " << i;
     }
+}
+
+// INDI's elevon freestream/prop-wash ratios: Ce / mean prop-wash term per axis, implausible ones leave the default
+TEST_F(ExtModelTest, ElevonRatios)
+{
+    extModel_t m = {};
+    const auto p = goodParams();
+    for (int i = 0; i < EXT_MODEL_N_PARAMS; i++) {
+        m.p[i] = p[i];
+    }
+    float r[2] = { 5491.f, 5491.f };
+    EXPECT_EQ(3, extModelElevonRatios(&m, r));
+    EXPECT_NEAR(5000.f, r[0], 1e-2f);   // Ce_m 1e-3 / My_w2d 2e-7
+    EXPECT_NEAR(5000.f, r[1], 1e-2f);   // Ce_n -5e-4 / ((Mz_w2d_0 - Mz_w2d_1) / 2 = -1e-7)
+
+    m.p[EXT_MODEL_P_CE_M] = 0.f;        // not fitted
+    m.p[EXT_MODEL_P_MZ_W2D_0] = 1e-7f;  // yaw prop-wash term of the wrong sign
+    m.p[EXT_MODEL_P_MZ_W2D_1] = -1e-7f;
+    r[0] = r[1] = 5491.f;
+    EXPECT_EQ(0, extModelElevonRatios(&m, r));
+    EXPECT_EQ(5491.f, r[0]);
+    EXPECT_EQ(5491.f, r[1]);
+
+    m.p[EXT_MODEL_P_MY_W2D_0] = m.p[EXT_MODEL_P_MY_W2D_1] = 0.f;  // division by zero
+    m.p[EXT_MODEL_P_CE_M] = 1e-3f;
+    m.p[EXT_MODEL_P_MZ_W2D_0] = -1e-7f;
+    m.p[EXT_MODEL_P_MZ_W2D_1] = 1e-7f;
+    EXPECT_EQ(2, extModelElevonRatios(&m, r));  // yaw only
+    EXPECT_EQ(5491.f, r[0]);
+    EXPECT_NEAR(5000.f, r[1], 1e-2f);
 }

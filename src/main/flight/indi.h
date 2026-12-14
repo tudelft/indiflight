@@ -114,6 +114,8 @@ typedef struct indiProfile_s {
     int16_t tails_cnd[2];
     int16_t tails_cmdd[2];
     int16_t tails_cndd[2];
+    uint16_t tails_freestream;   // elevon effectiveness in the freestream relative to the prop wash: G1 ~ omega^2 + this * V^2,
+                                 // (rad/s)^2 per (m/s)^2. 0: none. 5491 = 0.5 rho A_prop / k (5", k = 1.413e-6), the value hardcoded until 2026-12
 
     // -------- inaccessible parameters for now (will always be the values from the reset function)
     // ---- Att/Rate config
@@ -238,6 +240,7 @@ typedef struct indiRuntime_s {
     float tailsCnd[2];
     float tailsCmdd[2];
     float tailsCndd[2];
+    float tailsFreestream;
     // ---- runtime values -- actauators
     float d[MAXU]; // command issued to the actuators on [-1, 1] scale
     float u[MAXU]; // control variable proportional to output force, but on [-1, 1], for motors [0, 1]

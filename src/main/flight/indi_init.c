@@ -136,6 +136,7 @@ void resetIndiProfile(indiProfile_t *indiProfile) {
         indiProfile->tails_cmdd[i] = 0;
         indiProfile->tails_cndd[i] = 0;
     }
+    indiProfile->tails_freestream = 5491;
 
     // ---- Filtering config
     indiProfile->imuSyncLp2Hz = 15;
@@ -299,6 +300,7 @@ void initIndiRuntimeParameters(void) {
         indiRun.tailsCmdd[i] = ((float) p->tails_cmdd[i]) * 1e-5f;
         indiRun.tailsCndd[i] = ((float) p->tails_cndd[i]) * 1e-5f;
     }
+    indiRun.tailsFreestream = (float) p->tails_freestream;
 
     // ---- Filtering config
     indiRun.imuSyncLp2Hz = (float) constrainu(p->imuSyncLp2Hz, 1, 5e5 / gyro.targetLooptime);

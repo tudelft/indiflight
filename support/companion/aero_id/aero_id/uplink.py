@@ -30,17 +30,20 @@ CHUNK_HEADER = 8
 CHUNK_DATA = PAYLOAD_MAX - CHUNK_HEADER
 MAGIC = ord("M")
 VERSION = 1
-LAYOUT = 2
+LAYOUT = 3
 
 FLAG_WIND = 1 << 0
 FLAG_FINAL = 1 << 1
 
-# layout 2, the order of extModelParam_e: layout 1 (28 values) with the Phi couplings Cyu, Czv (Phi 0,1 and 1,2)
-# appended. The FC turns Phi about body z so that Cyu vanishes (pos_att_df.c, dfLiftFrame())
+# layout 3, the order of extModelParam_e: layout 1 (28 values) with the Phi couplings Cyu, Czv (Phi 0,1 and 1,2)
+# appended (layout 2), then the elevon prop-wash terms My_w2d_*, Mz_w2d_* (layout 3; with Ce_m, Ce_n they give
+# INDI's elevon freestream/prop-wash ratio, extModelElevonRatios() in ext_model.c). The FC turns Phi about body z so that Cyu vanishes (pos_att_df.c, dfLiftFrame())
 PHI_LAYOUT1 = ["Cxu", "Czu", "Cyv", "Czw", "Cmu", "Clv", "Cnv", "Cmw", "Clp", "Cnp", "Cmq", "Cnr"]
 PARAMS = (["phi"] + PHI_LAYOUT1 + ["Ce_m", "Ce_n", "d0_0", "d0_1", "Fx_w2_0", "Fx_w2_1", "Fz_w2_0", "Fz_w2_1",
-           "mass", "Ixx", "Iyy", "Izz", "wind_n", "wind_e", "wind_d", "Cyu", "Czv"])
-N_PARAMS = len(PARAMS)  # 30
+           "mass", "Ixx", "Iyy", "Izz", "wind_n", "wind_e", "wind_d", "Cyu", "Czv",
+           "My_w2d_0", "My_w2d_1", "Mz_w2d_0", "Mz_w2d_1"])
+ELEVON_W2D = ["My_w2d_0", "My_w2d_1", "Mz_w2d_0", "Mz_w2d_1"]
+N_PARAMS = len(PARAMS)  # 34
 BLOCK_SIZE = 2 + 4 * N_PARAMS + 2 + 2
 
 STATUS = {0: "none", 1: "receiving", 2: "valid", 3: "applied", 16: "rejected: CRC", 17: "rejected: format",
@@ -72,6 +75,10 @@ def params_from_result(res):
     p["mass"] = res.mass
     p["Ixx"], p["Iyy"], p["Izz"] = res.inertia
     p["wind_n"], p["wind_e"], p["wind_d"] = wind
+    # elevon prop-wash terms that were not fitted are sent as 0: the FC then keeps indi_tails_freestream
+    for n in ELEVON_W2D:
+        v = act.get(n, np.nan)
+        p[n] = v if np.isfinite(v) else 0.
     bad = [n for n in PARAMS if not np.isfinite(p[n])]
     if bad:
         raise ValueError(f"not finite: {bad}")

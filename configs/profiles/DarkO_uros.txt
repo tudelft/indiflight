@@ -301,6 +301,7 @@ set indi_tails_cnwd = 29
 set indi_tails_cxd = -69
 set indi_tails_cmd = -2937
 set indi_tails_cnd = -2041
+set indi_tails_freestream = 5491   # elevon freestream/prop-wash effectiveness, (rad/s)^2 per (m/s)^2 (0.5 rho A_prop / k); an applied companion model overrides it (ext_model_use_elevon)
 
 
 indiprofile 2

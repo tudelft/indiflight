@@ -189,6 +189,7 @@ and regenerate the golden vector, which is in both `src/test/unit/ext_model_unit
 `aero_id/selftest.py`. A new layout gets a new `EXT_MODEL_LAYOUT` number. The setting is
 `ext_model_mode` (`PG_EXT_MODEL_CONFIG`, 0 off, 1 shadow, 2 apply). The ack goes into the blackbox
 fields `ext_model_id` and `ext_model_status`. Layout 2 is layout 1 with Cyu and Czv appended.
+Layout 3 appends the elevon prop-wash terms My_w2d_0/1, Mz_w2d_0/1.
 The consumers use `extModelApplied()`, which returns NULL unless the model is applied: in mode 2,
 armed, and not during the learner query, the catapult launch or the throw idle hold. With
 `ext_model_mode = 0` nothing below happens (the behaviour of tag `valkenburg-2026-12-04`).
@@ -203,6 +204,12 @@ armed, and not during the learner query, the catapult launch or the throw idle h
   waypoint switch is still on after the plan before finished, `core.c` switches the mode back on
   (`posWaypointAeroPlanPending()`; the MOCKUP does it in `pos_ctl.c`); with the switch off it waits
   for its next rising edge.
+- `ext_model_use_elevon`: the tailsitter INDI (`indi.c`) takes the elevon freestream/prop-wash ratio
+  (`extModelElevonRatios()`: Ce_m / My_w2d for pitch and x force, Ce_n / Mz_w2d for yaw) instead of
+  `indi_tails_freestream` (INDI profile, (rad/s)^2 per (m/s)^2, default 5491 = 0.5 rho A_prop / k of the sim
+  craft, the value hardcoded until 2026-12), and subtracts the model's wind from the speed it schedules on.
+  The profile ratio multiplies V_z^2, a learned one aero_id's regressor `|V| max(-w, 0)` (smaller by about
+  cos(angle of attack), so the two values are not interchangeable).
 - Lift frame: DF turns Phi about body z so that the x-y coupling (Phi 0,1, Cyu) vanishes and
   Phi[0][0] is the larger one (`dfLiftFrame()`, as `lift_direction()` in
   `support/LogAnalysis/aeroModelComparison.py`); the model and the inversion use that frame and the

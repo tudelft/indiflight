@@ -56,13 +56,14 @@
 #error "USE_EXT_MODEL needs USE_BLACKBOX (the uplink comes in on the blackbox serial port)"
 #endif
 
-PG_REGISTER_WITH_RESET_TEMPLATE(extModelConfig_t, extModelConfig, PG_EXT_MODEL_CONFIG, 1);
+PG_REGISTER_WITH_RESET_TEMPLATE(extModelConfig_t, extModelConfig, PG_EXT_MODEL_CONFIG, 2);
 
 PG_RESET_TEMPLATE(extModelConfig_t, extModelConfig,
     .mode = EXT_MODEL_MODE_OFF,
     .switch_df = 1,
     .waypoints = 1,
     .use_phi = 1,
+    .use_elevon = 1,
 );
 
 // --- packet parser ---------------------------------------------------------------------------------
@@ -161,7 +162,32 @@ static bool modelInBounds(const float *p)
         && inRange(p[EXT_MODEL_P_IXX], 1e-6f, 1.f) && inRange(p[EXT_MODEL_P_IYY], 1e-6f, 1.f)
         && inRange(p[EXT_MODEL_P_IZZ], 1e-6f, 1.f)
         && inRange(p[EXT_MODEL_P_WIND_N], -20.f, 20.f) && inRange(p[EXT_MODEL_P_WIND_E], -20.f, 20.f)
-        && inRange(p[EXT_MODEL_P_WIND_D], -20.f, 20.f);
+        && inRange(p[EXT_MODEL_P_WIND_D], -20.f, 20.f)
+        && inRange(p[EXT_MODEL_P_MY_W2D_0], -1e-4f, 1e-4f) && inRange(p[EXT_MODEL_P_MY_W2D_1], -1e-4f, 1e-4f)
+        && inRange(p[EXT_MODEL_P_MZ_W2D_0], -1e-4f, 1e-4f) && inRange(p[EXT_MODEL_P_MZ_W2D_1], -1e-4f, 1e-4f);
+}
+
+uint8_t extModelElevonRatios(const extModel_t *m, float ratio[2])
+{
+    // per elevon: prop wash w2d w^2, freestream Ce (-eta w) ~ Ce V^2 in forward flight; pitch with both elevons
+    // the same way (dd0 + dd1), yaw opposite (dd0 - dd1)
+    const float w2d[2] = {
+        0.5f * (m->p[EXT_MODEL_P_MY_W2D_0] + m->p[EXT_MODEL_P_MY_W2D_1]),
+        0.5f * (m->p[EXT_MODEL_P_MZ_W2D_0] - m->p[EXT_MODEL_P_MZ_W2D_1]),
+    };
+    const float ce[2] = { m->p[EXT_MODEL_P_CE_M], m->p[EXT_MODEL_P_CE_N] };
+    uint8_t written = 0;
+    for (int i = 0; i < 2; i++) {
+        if (w2d[i] == 0.f) {
+            continue;
+        }
+        const float r = ce[i] / w2d[i];
+        if (r >= EXT_MODEL_ELEVON_RATIO_MIN && r <= EXT_MODEL_ELEVON_RATIO_MAX) {
+            ratio[i] = r;
+            written |= (uint8_t) (1u << i);
+        }
+    }
+    return written;
 }
 
 static void reject(extModelStatus_e err)

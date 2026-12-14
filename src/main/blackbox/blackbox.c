@@ -2925,6 +2925,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_INDI_TAILS_CXD          , "%d,%d",              indiProfile->tails_cxd[0], indiProfile->tails_cxd[1]);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_INDI_TAILS_CMD          , "%d,%d",              indiProfile->tails_cmd[0], indiProfile->tails_cmd[1]);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_INDI_TAILS_CND          , "%d,%d",              indiProfile->tails_cnd[0], indiProfile->tails_cnd[1]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_INDI_TAILS_FREESTREAM   , "%d",                 indiProfile->tails_freestream);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_INDI_SYNC_LOWPASS_HZ, "%d",                     indiProfile->imuSyncLp2Hz);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_INDI_WLS_AXES_WEIGHTS, "%d,%d,%d,%d,%d,%d",     indiProfile->wlsWv[0],
                                                                                               indiProfile->wlsWv[1],
@@ -3031,6 +3032,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_SWITCH_DF, "%d",  extModelConfig()->switch_df);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_WAYPOINTS, "%d",  extModelConfig()->waypoints);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_USE_PHI, "%d",  extModelConfig()->use_phi);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EXT_MODEL_USE_ELEVON, "%d",  extModelConfig()->use_elevon);
 #endif
 #ifdef USE_EKF
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_EKF_USE_QUAT_MEASUREMENT, "%d",       ekfConfig()->use_quat_measurement);

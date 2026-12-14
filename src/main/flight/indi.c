@@ -56,6 +56,7 @@
 #include "flight/learner.h"
 #include "flight/learning_prober.h"
 #include "flight/ekf.h"
+#include "flight/ext_model.h"
 
 #include "io/local_pos.h"
 #include "io/beeper.h"
@@ -75,7 +76,7 @@
 
 // version 2: rpm control fields added (indiProfile_t grew). Bump on every
 // change to indiProfile_t, or stored profiles 1..N are read shifted.
-PG_REGISTER_ARRAY_WITH_RESET_FN(indiProfile_t, INDI_PROFILE_COUNT, indiProfiles, PG_INDI_PROFILE, 3);
+PG_REGISTER_ARRAY_WITH_RESET_FN(indiProfile_t, INDI_PROFILE_COUNT, indiProfiles, PG_INDI_PROFILE, 4);
 
 FAST_DATA_ZERO_INIT indiRuntime_t indiRun;
 
@@ -809,14 +810,31 @@ void getMotorCommands(timeUs_t current) {
     indiRun.dv[5] = indiRun.rateDotSpBody.V.Z - doIndi * indiRun.rateDot_fs.V.Z;
 
     if (indiRun.tailsUseScheduled) {
+        // elevon freestream effectiveness relative to the prop wash: [0] x force and pitch, [1] yaw
+        float freestreamRatio[2] = { indiRun.tailsFreestream, indiRun.tailsFreestream };
+        bool freestreamAeroId[2] = { false, false };  // ratio of the companion model: goes with its regressor, see below
 #ifdef USE_LOCAL_POSITION
-        // get airspeed for scheduling. for now assume no wind
+        // airspeed for scheduling: the ground speed, minus the wind of an applied companion model
         fp_quaternion_t attEstNedInv;
         getHoverAttitudeQuaternion(&attEstNedInv);
         attEstNedInv.w *= -1.f;
         fp_vector_t velEstBody = velEstNed;
+#ifdef USE_EXT_MODEL
+        const extModel_t *ext = extModelConfig()->use_elevon ? extModelApplied() : NULL;
+        if (ext) {
+            const uint8_t learned = extModelElevonRatios(ext, freestreamRatio);
+            for (int i = 0; i < 2; i++) {
+                freestreamAeroId[i] = learned & (1u << i);
+            }
+            if (ext->flags & EXT_MODEL_FLAG_WIND) {
+                velEstBody.V.X -= ext->p[EXT_MODEL_P_WIND_N];
+                velEstBody.V.Y -= ext->p[EXT_MODEL_P_WIND_E];
+                velEstBody.V.Z -= ext->p[EXT_MODEL_P_WIND_D];
+            }
+        }
+#endif
         if (isConvergedEkf()) {
-            // rotate inertial ground speed to body frame
+            // rotate inertial air speed to body frame
             rotate_vector_with_quaternion(&velEstBody, &attEstNedInv);
         }
 #else
@@ -858,23 +876,19 @@ void getMotorCommands(timeUs_t current) {
             indiRun.actG1[5][2+servo] = indiRun.tailsCnd[servo] * cosdp;
 
             float omega_lim = MAX(indiRun.omega[servo], 0.5f*indiRun.actHoverOmega[servo]);
+            // sim (crafts.py TailsitterPhiFF): M = delta * (cd * omega^2 + cd_qinf * q), q = 0.5 rho V^2,
+            // so M = delta * cd * (omega^2 + ratio V^2), ratio = 0.5 rho cd_qinf / cd. With cd_qinf = cd A_prop / k
+            // (elevonFreestreamFromPropwash()) that is 0.5 rho A / k = 5491 for 5" and k = 1.413e-6: flight at
+            // 10 m/s with the props off is the same as hover. aero_id fits it (Ce_m, Ce_n, see extModelElevonRatios())
+            // indi_tails_freestream is per V_z^2. aero_id fits Ce on -eta w (tailsitter_id/aero_fit.py, eta ~ |V|),
+            // which is |V| / |w| = 1 / cos(angle of attack) larger, so its ratios come out smaller by that factor:
+            // use them with the same regressor (not for w > 0, where it would reverse the elevons)
+            const float vz = velEstBody.V.Z;
+            const float v2 = vz * vz;
+            const float etaW = MAX(-vz, 0.f) * sqrtf(sq(velEstBody.V.X) + sq(velEstBody.V.Y) + v2);
             for (int axis = 0; axis < 6; axis++) {
-                float v2;
-                v2 = velEstBody.V.Z*velEstBody.V.Z;
-                // F_hover = mass*9.81 / 2  ~ 3
-                // Vdisk2_hover = 2*F_hover / (1.225 * (5*25.4e-3/2)**2 * np.pi)
-                // w2_hover = F_hover / k
-                // sim: Mz += delta * (cdelta * w_hover**2) * (0.5*1.225*vzb**2) / (0.5*1.225*Vdisk_hover**2)
-
-                // simlifies down to 
-                // M? = delta*O^2*cdelta + q*delta*(cdelta * A/k)
-                // M? = delta*cdelta * ( O^2 + q*A/k )
-                float q, A, k;
-                q = 0.5*SSL_AIR_DENSITY*v2;
-                k = 1.413e-6;
-                A = sq(5*0.0254/2)*M_PIf; // quick maths --> flight at 10m/s with props off is same as hover
-
-                indiRun.actG1[axis][2+servo] *= omega_lim * omega_lim + q*A/k;
+                const int a = (axis == 5) ? 1 : 0;
+                indiRun.actG1[axis][2+servo] *= omega_lim * omega_lim + freestreamRatio[a] * (freestreamAeroId[a] ? etaW : v2);
                 indiRun.actG1[axis][2+servo] *= DEGREES_TO_RADIANS(100);
             }
 

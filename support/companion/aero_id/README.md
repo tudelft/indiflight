@@ -243,6 +243,6 @@ the simulated craft.
 
 ## Not done yet
 
-- Using the uplinked model well on the FC. Only the DF mapping (`position_attitude_mapping = DF`) uses it, and DF is untested. In one pair of SIL flights at 3 m/s, DF with the model spent 10 s below 1 m and touched the ground while hovering in the wind; DF without it got down to 0.56 m. A likely cause, not verified: DF takes only its attitude from the model, and its thrust from the acceleration setpoint (the model-based `T_r` is commented out).
+- Using the uplinked model well on the FC. The DF mapping (`position_attitude_mapping = DF`) uses the aero model and the thrust constants, and DF is untested; the tailsitter INDI uses only the elevon freestream ratio `Ce / w2d` and the wind (`ext_model_use_elevon`). In one pair of SIL flights at 3 m/s, DF with the model spent 10 s below 1 m and touched the ground while hovering in the wind; DF without it got down to 0.56 m. A likely cause, not verified: DF takes only its attitude from the model, and its thrust from the acceleration setpoint (the model-based `T_r` is commented out).
 - Running on the Pi itself.
 - A real flight. The simulated craft has exactly the structure of this model; a real craft does not.

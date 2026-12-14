@@ -80,3 +80,40 @@ accelerations 600 to 1200, speed limits 17 to 25 m/s). All tailsitter sims now u
 | simpleTailsitterSim | new | 34.9 | 16.1 / 21.2 | 0.8 / +1.3 |
 | simpleTailsitterSim | old | 42.8 | 12.4 / 17.5 | 0.6 / +0.4 |
 | simpleTailsitterSim, `--set position_attitude_mapping=NDI` (NDI limits) | new | 60.7 | 8.2 / 12.2 | 1.2 / +1.3 |
+
+## Elevon freestream ratio from the companion (`ext_model_use_elevon`), 2026-12-14
+
+INDI's tailsitter servo effectiveness is `cd (omega^2 + ratio V^2)`. The ratio used to be hardcoded
+(0.5 rho A_prop / k = 5491) and is now `indi_tails_freestream`. aero_id fits it as Ce_m, Ce_n; with
+the prop-wash terms of layout 3 the FC forms `Ce / w2d` and uses it with aero_id's regressor
+`|V| max(-w, 0)` (the fitted ratio is about cos(alpha) smaller than the `V_z^2` one: 4735 / 4330
+pitch / yaw against the sim's 5491). The model's wind is subtracted from the speed INDI schedules on.
+
+The DF-switch SIL of AGENTS.md (fit of a first flight at 3 m/s wind, sent 3 s after the plan of the
+second flight, then the aero plan), with `--set ext_model_use_elevon=0/1`. `--elevon-freestream-scale 0.6`
+gives the sim craft 0.6 of the freestream effectiveness (profile value 1.7x too large; the fit of
+that craft gave 2768 / 2714). Metrics while the model is applied, after the climb to 35 m; turns:
+horizontal acceleration setpoint > 5 m/s^2; low thrust: lowest quarter of the motor commands.
+Mean [min, max] of n runs (the sim noise is not seeded):
+
+| craft | INDI ratio | n | altitude RMS [m] | max above plan [m] | rate error in turns [rad/s] | rate error at low thrust [rad/s] | elevons saturated in turns [%] |
+|---|---|---|---|---|---|---|---|
+| scale 1.0 | profile 5491 | 4 | 4.4 [1.7, 7.2] | 9.8 [4.5, 14.9] | 4.04 [3.9, 4.3] | 3.11 [2.9, 3.3] | 29.2 [28.1, 30.2] |
+| scale 1.0 | learned | 3 | 2.4 [1.5, 3.8] | 6.3 [3.9, 9.2] | 3.98 [3.9, 4.0] | 3.39 [3.1, 3.6] | 26.6 [25.8, 27.7] |
+| scale 0.6 | profile 5491 | 3 | 3.8 [2.3, 5.1] | 8.9 [6.5, 10.2] | 4.28 [4.2, 4.4] | 3.75 [3.6, 3.9] | 40.8 [37.2, 43.4] |
+| scale 0.6 | learned | 3 | 6.0 [2.0, 13.2] | 11.7 [5.4, 21.7] | 4.02 [3.4, 4.5] | 2.96 [2.3, 3.6] | 45.8 [42.1, 52.5] |
+
+No clear improvement: the ranges overlap (the same settings give 1.7 to 7.2 m altitude RMS), only
+the elevon saturation in turns differs consistently, and in opposite directions for the two crafts. The
+elevons saturate in a quarter to half of the turn time either way, so the turns are limited by
+authority rather than by the effectiveness model. With the `V_z^2` regressor the learned ratio (too
+small by cos(alpha)) was clearly worse in a first run (altitude RMS 9.8 m, 17 m above the plan).
+
+```sh
+python support/companion/aero_id/sim_aero_id.py --winds "0,3,0" --sim-args="--hover-time 20 --elevon-freestream-scale 0.6" --out obj/sim_fs06
+cd obj/sim_fs06/flight2 && python ../../../support/simulation/windSpinTailsitterSim.py \
+    --sil ../../main/indiflight_MOCKUP.so --sil-profile-txt ../../../configs/profiles/DarkO_TTH_Opti.txt \
+    --hover-time 20 --no-vis --no-real-time --waypoints --wind 0 3 0 --waypoint-time 180 \
+    --ext-model ../w0_3_0/fits.jsonl --ext-model-after-waypoints 3 --elevon-freestream-scale 0.6 \
+    --set ext_model_mode=2 --set ext_model_use_elevon=1
+```

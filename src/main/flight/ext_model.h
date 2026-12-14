@@ -52,12 +52,13 @@
 #define EXT_MODEL_PKT_PAYLOAD_MAX   112     // packet <= 118 bytes, below the 128 byte UART RX buffer
 #define EXT_MODEL_MAGIC             'M'
 #define EXT_MODEL_VERSION           1
-#define EXT_MODEL_LAYOUT            2
+#define EXT_MODEL_LAYOUT            3
 #define EXT_MODEL_CHUNK_HEADER      8
 #define EXT_MODEL_CHUNK_DATA        (EXT_MODEL_PKT_PAYLOAD_MAX - EXT_MODEL_CHUNK_HEADER)
 #define EXT_MODEL_MAX_CHUNKS        4
 
-// layout 2: parameter index in the block (layout 1 was the same without CYU, CZV)
+// layout 3: parameter index in the block (layout 2 was the same without the elevon prop-wash terms
+// MY_W2D_*, MZ_W2D_*; layout 1 also without CYU, CZV)
 typedef enum {
     EXT_MODEL_P_PHI = 0,        // phi in eta = sqrt(|v|^2 + phi |Omega|^2)
     EXT_MODEL_P_CXU,            // Phi coefficients (aero_fit.PARAM_NAMES order), force/moment units
@@ -89,6 +90,10 @@ typedef enum {
     EXT_MODEL_P_WIND_D,
     EXT_MODEL_P_CYU,            // Phi velocity couplings u-v (Phi 0,1) and v-w (Phi 1,2), force units
     EXT_MODEL_P_CZV,
+    EXT_MODEL_P_MY_W2D_0,       // elevon prop wash: My += sum_i My_w2d_i w_i^2 d_i, N m/(rad/s)^2/rad, elevon 0 and 1
+    EXT_MODEL_P_MY_W2D_1,       //   (with Ce_m, Ce_n: the freestream/prop-wash ratio of indi.c, extModelElevonRatios())
+    EXT_MODEL_P_MZ_W2D_0,       //                   Mz += sum_i Mz_w2d_i w_i^2 d_i
+    EXT_MODEL_P_MZ_W2D_1,
     EXT_MODEL_N_PARAMS
 } extModelParam_e;
 
@@ -119,6 +124,8 @@ typedef struct extModelConfig_s {
     uint8_t switch_df;          // bool: position control uses the DF mapping, whatever position_attitude_mapping says
     uint8_t waypoints;          // bool: a newly applied model starts the aero waypoint plan (positionWaypointsAero)
     uint8_t use_phi;            // bool: DF takes Phi from the model; 0: from the position profile (position_df_phi)
+    uint8_t use_elevon;         // bool: INDI (tailsitter) takes the elevon freestream ratio and the wind from the model;
+                                // 0: indi_tails_freestream of the INDI profile and the ground speed
 } extModelConfig_t;
 
 PG_DECLARE(extModelConfig_t, extModelConfig);
@@ -143,6 +150,14 @@ void extModelRxBytes(const uint8_t *data, size_t len);
 
 // the model in use, or NULL (mode not APPLY, no model, disarmed, or held by the learner, catapult or throw)
 const extModel_t *extModelApplied(void);
+
+// elevon freestream effectiveness relative to the prop wash, as indi_tails_freestream ((rad/s)^2 per (m/s)^2):
+// ratio[0] pitch (Ce_m / My_w2d), ratio[1] yaw (Ce_n / Mz_w2d). Each one is only written if it is plausible
+// (EXT_MODEL_ELEVON_RATIO_MIN..MAX); a Ce or w2d that was not fitted (sent as 0) leaves it alone. Returns a bit
+// per ratio written. N.B. aero_id's regressor is -eta w (eta ~ |V|), not V_z^2: use the ratio with that.
+#define EXT_MODEL_ELEVON_RATIO_MIN  100.f
+#define EXT_MODEL_ELEVON_RATIO_MAX  50000.f
+uint8_t extModelElevonRatios(const extModel_t *m, float ratio[2]);
 
 uint16_t extModelId(void);
 extModelStatus_e extModelStatus(void);

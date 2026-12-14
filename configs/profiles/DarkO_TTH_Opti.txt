@@ -106,6 +106,7 @@ set ext_model_mode = 0           # companion model on the blackbox RX: 0 off, 1 
 set ext_model_switch_df = 1      # with an applied model: position control switches to the DF mapping (whatever position_attitude_mapping says)
 set ext_model_waypoints = 1      # a newly applied model starts the aero waypoint plan (35 m altitude, pos_ctl.c positionWaypointsAero)
 set ext_model_use_phi = 1        # DF takes the aero model Phi from the companion; 0: position_df_phi of the profile (0 = no aero term)
+set ext_model_use_elevon = 1     # INDI takes the elevon freestream ratio (Ce / prop-wash terms) and the wind (airspeed) from the companion; 0: indi_tails_freestream and ground speed
 set blackbox_mode = NORMAL
 set blackbox_disable_pids = ON
 set blackbox_disable_setpoint = ON
@@ -370,6 +371,7 @@ set indi_tails_cnwd = -260, +260
 set indi_tails_cxd = -42, -42
 set indi_tails_cmd = -2234, -2234
 set indi_tails_cnd = -1662, +1662
+set indi_tails_freestream = 5491   # elevon freestream/prop-wash effectiveness, (rad/s)^2 per (m/s)^2 (0.5 rho A_prop / k); an applied companion model overrides it (ext_model_use_elevon)
 
 
 indiprofile 2
