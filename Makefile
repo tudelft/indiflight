@@ -571,10 +571,11 @@ st-flash_$(TARGET): $(TARGET_BIN)
 ## st-flash          : flash firmware (.bin) onto flight controller
 st-flash: st-flash_$(TARGET)
 
-## flash with Segger hardware (e.g. jlink edu mini. need to install extra software)
-jlink_flash:
+## jlink_flash       : flash with Segger hardware (e.g. jlink edu mini. need to install extra software)
+## jlink_erase_and_flash : as jlink_flash, but erase the whole chip first (also the stored settings)
+jlink_flash jlink_erase_and_flash:
 	$(V0) $(MAKE) $(TARGET_HEX) || exit 1
-	echo "loadfile $(TARGET_HEX)\n exit" > .jlink-commandfile
+	echo "$(if $(filter jlink_erase_and_flash,$@),erase\n )loadfile $(TARGET_HEX)\n exit" > .jlink-commandfile
 ifeq ($(TARGET),STM32H743)
 	$(V0) /usr/bin/JLinkExe -AutoConnect 1 -ExitOnError 1 -NoGui 1 -Device $(TARGET)VI -If SWD -Speed 4000 -CommandFile .jlink-commandfile
 else
