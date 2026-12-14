@@ -454,6 +454,10 @@ set position_df_max_upwards_speed = 500
 set position_df_max_downwards_speed = 150
 set position_df_max_upwards_accel = 3000
 set position_df_max_downwards_accel = 1000
+set position_df_horizontal_p = 25   # P and D gains while DF is the active mapping; the same as position_horizontal_p ... above
+set position_df_horizontal_d = 22
+set position_df_vertical_p = 50
+set position_df_vertical_d = 50
 set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 set position_stick_takeover = 0   # 1: stick movement takes over in position mode (velocity up to position_max_horizontal_speed)
 

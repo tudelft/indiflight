@@ -54,7 +54,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 9);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 10);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -96,6 +96,10 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         p->df_vert_max_v_down = 100;
         p->df_vert_max_a_up = 500;
         p->df_vert_max_a_down = 500;
+        p->df_horz_p = 30;
+        p->df_horz_d = 40;
+        p->df_vert_p = 30;
+        p->df_vert_d = 30;
         p->yaw_p = 30;
         p->weathervane_p = 0;
         p->weathervane_min_v = 200;
@@ -495,9 +499,15 @@ static void updateTrajectoryMode(timeUs_t current)
 positionRuntime_t posRuntime;
 void initPositionRuntime(void) {
     const positionProfile_t* p = positionProfiles(systemConfig()->positionProfileIndex);
-    posRuntime.horz_p = p->horz_p * 0.1f;
+    posRuntime.gains_ndi.horz_p = p->horz_p * 0.1f;
+    posRuntime.gains_ndi.horz_d = MAX(p->horz_d, 1) * 0.1f;
+    posRuntime.gains_ndi.vert_p = p->vert_p * 0.1f;
+    posRuntime.gains_ndi.vert_d = MAX(p->vert_d, 1) * 0.1f;
+    posRuntime.gains_df.horz_p = p->df_horz_p * 0.1f;
+    posRuntime.gains_df.horz_d = MAX(p->df_horz_d, 1) * 0.1f;
+    posRuntime.gains_df.vert_p = p->df_vert_p * 0.1f;
+    posRuntime.gains_df.vert_d = MAX(p->df_vert_d, 1) * 0.1f;
     posRuntime.horz_i = p->horz_i * 0.1f;
-    posRuntime.horz_d = MAX(p->horz_d, 1) * 0.1f;
     posRuntime.lim_ndi.horz_max_v = p->horz_max_v * 0.01f;
     posRuntime.lim_ndi.horz_max_a = p->horz_max_a * 0.01f;
     posRuntime.lim_ndi.vert_max_v_up = p->vert_max_v_up * 0.01f;
@@ -512,9 +522,7 @@ void initPositionRuntime(void) {
     posRuntime.lim_df.vert_max_a_down = p->df_vert_max_a_down * 0.01f;
     posRuntime.horz_max_iterm = p->horz_max_iterm * 0.01f;
     posRuntime.max_tilt = DEGREES_TO_RADIANS(p->max_tilt);
-    posRuntime.vert_p = p->vert_p * 0.1f;
     posRuntime.vert_i = p->vert_i * 0.1f;
-    posRuntime.vert_d = MAX(p->vert_d, 1) * 0.1f;
     posRuntime.vert_max_iterm = p->vert_max_iterm * 0.01f;
     posRuntime.horz_body_i = p->horz_body_i * 0.1f;
     posRuntime.horz_body_max_iterm = p->horz_body_max_iterm * 0.01f;
@@ -657,6 +665,11 @@ position_attitude_mapping_t posActiveAttitudeMapping(void) {
 // in-flight switch to DF with the companion's model.
 const positionLimits_t *posLimits(void) {
     return (posActiveAttitudeMapping() == POSITION_ATTITUDE_MAPPING_DF) ? &posRuntime.lim_df : &posRuntime.lim_ndi;
+}
+
+// P and D gains of the mapping in use, as posLimits()
+const positionGains_t *posGains(void) {
+    return (posActiveAttitudeMapping() == POSITION_ATTITUDE_MAPPING_DF) ? &posRuntime.gains_df : &posRuntime.gains_ndi;
 }
 
 // Integrate the NED velocity error (setpoint - estimate) and return the acceleration setpoint
@@ -922,8 +935,9 @@ void updatePosCtl(timeUs_t current) {
 
 void posGetVelSpNedFromPosSp(void) {
     // precalculations
-    float horzPCasc = posRuntime.horz_p / posRuntime.horz_d; // emulate parallel PD with Casc system
-    float vertPCasc = posRuntime.vert_p / posRuntime.vert_d; // emulate parallel PD with Casc system
+    const positionGains_t *gains = posGains();
+    float horzPCasc = gains->horz_p / gains->horz_d; // emulate parallel PD with Casc system
+    float vertPCasc = gains->vert_p / gains->vert_d; // emulate parallel PD with Casc system
 
     // pos error = pos setpoint - pos estimate
     fp_vector_t posError = posSpNed.pos;
@@ -1057,9 +1071,10 @@ void posGetAccSpNed(timeUs_t current) {
 
     const fp_vector_t accI = posIntegralAccNed(&velError, current);
 
-    accSpNedFromPos.V.X = velError.V.X * posRuntime.horz_d  +  accI.V.X;
-    accSpNedFromPos.V.Y = velError.V.Y * posRuntime.horz_d  +  accI.V.Y;
-    accSpNedFromPos.V.Z = velError.V.Z * posRuntime.vert_d  +  accI.V.Z;
+    const positionGains_t *gains = posGains();
+    accSpNedFromPos.V.X = velError.V.X * gains->horz_d  +  accI.V.X;
+    accSpNedFromPos.V.Y = velError.V.Y * gains->horz_d  +  accI.V.Y;
+    accSpNedFromPos.V.Z = velError.V.Z * gains->vert_d  +  accI.V.Z;
 
     // limit such that max acceleration likely results in bank angle below 40 deg
     // but log if acceleration saturated, so we can pause error integration

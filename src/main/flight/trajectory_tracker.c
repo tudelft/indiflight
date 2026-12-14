@@ -347,8 +347,9 @@ void updateTrajectoryTracker(timeUs_t current) {
         // vel setpoint
         // gains of the position profile, as in posGetVelSpNedFromPosSp() / posGetAccSpNed()
         // (cascaded P / D emulates the parallel PD); were hardcoded 1.5 and 2.5 for all axes
-        const float horzPosGain = posRuntime.horz_p / posRuntime.horz_d;
-        const float vertPosGain = posRuntime.vert_p / posRuntime.vert_d;
+        const positionGains_t *gains = posGains(); // those of the active mapping (DF has its own)
+        const float horzPosGain = gains->horz_p / gains->horz_d;
+        const float vertPosGain = gains->vert_p / gains->vert_d;
         float vx_sp = tt_vel_ref[0] + horzPosGain*x_error;
         float vy_sp = tt_vel_ref[1] + horzPosGain*y_error;
         float vz_sp = tt_vel_ref[2] + vertPosGain*z_error;
@@ -357,9 +358,9 @@ void updateTrajectoryTracker(timeUs_t current) {
         // they carry over between position hold, the tracker (spin) and back
         const fp_vector_t velError = { .V.X = vx_sp - velEstNed.V.X, .V.Y = vy_sp - velEstNed.V.Y, .V.Z = vz_sp - velEstNed.V.Z };
         const fp_vector_t accI = posIntegralAccNed(&velError, current);
-        tt_acc_sp[0] = tt_acc_ref[0] + posRuntime.horz_d*velError.V.X + accI.V.X;
-        tt_acc_sp[1] = tt_acc_ref[1] + posRuntime.horz_d*velError.V.Y + accI.V.Y;
-        tt_acc_sp[2] = tt_acc_ref[2] + posRuntime.vert_d*velError.V.Z + accI.V.Z;
+        tt_acc_sp[0] = tt_acc_ref[0] + gains->horz_d*velError.V.X + accI.V.X;
+        tt_acc_sp[1] = tt_acc_ref[1] + gains->horz_d*velError.V.Y + accI.V.Y;
+        tt_acc_sp[2] = tt_acc_ref[2] + gains->vert_d*velError.V.Z + accI.V.Z;
 
         // overwrite accSpNedFromPos and rateSpBodyFromPos (from pos_ctl.c)
         accSpNedFromPos.V.X = tt_acc_sp[0];

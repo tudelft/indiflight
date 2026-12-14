@@ -86,6 +86,12 @@ typedef struct positionProfile_s {
     uint16_t df_vert_max_v_down; // cm/s
     uint16_t df_vert_max_a_up; // cm/s/s
     uint16_t df_vert_max_a_down; // cm/s/s
+    // P and D gains while DF is the active mapping (posGains()); horz_p ... vert_d above are those of NDI and
+    // INDI. DF has no I term (it is incremental)
+    uint8_t df_horz_p; // m/s/s per m * 10
+    uint8_t df_horz_d; // m/s/s per m/s * 10
+    uint8_t df_vert_p; // m/s/s per m * 10
+    uint8_t df_vert_d; // m/s/s per m/s * 10
 } positionProfile_t;
 
 typedef struct positionWaypoint_s {
@@ -106,10 +112,18 @@ typedef struct positionLimits_s {
     float vert_max_a_down; // m/s/s
 } positionLimits_t;
 
-typedef struct positionRuntime_s {
-    float horz_p; // m/s/s per m 
-    float horz_i; // m/s/s per m/s * s
+// P and D gains of the position loop (and the trajectory tracker), one set per mapping (posGains())
+typedef struct positionGains_s {
+    float horz_p; // m/s/s per m
     float horz_d; // m/s/s per m/s
+    float vert_p; // m/s/s per m
+    float vert_d; // m/s/s per m/s
+} positionGains_t;
+
+typedef struct positionRuntime_s {
+    positionGains_t gains_ndi; // NDI and INDI: position_horizontal_p ... position_vertical_d
+    positionGains_t gains_df;  // DF: position_df_horizontal_p ... position_df_vertical_d
+    float horz_i; // m/s/s per m/s * s
     positionLimits_t lim_ndi; // NDI and INDI: position_max_horizontal_speed ... position_max_downwards_accel
     positionLimits_t lim_df;  // DF: position_df_max_horizontal_speed ... position_df_max_downwards_accel
     float max_tilt;   // rad
@@ -121,9 +135,7 @@ typedef struct positionRuntime_s {
     float vel_ramp; // m/s/s, 0 = off
     float df_phi[3][3]; // 1/m
     float df_k[POSITION_DF_MAX_ACT]; // (m/s^2)/(rad/s)^2
-    float vert_p; // m/s/s per m
     float vert_i; // m/s/s per m/s * s
-    float vert_d; // m/s/s per m/s
     float vert_max_iterm; // m/s
     float yaw_p; // deg/s per deg
     float weathervane_p; // deg/s per deg
@@ -156,6 +168,7 @@ extern fp_vector_t rateSpBodyFromPos;
 void resetIterms();
 position_attitude_mapping_t posActiveAttitudeMapping(void);
 const positionLimits_t *posLimits(void); // the limits of the active mapping
+const positionGains_t *posGains(void);   // the P and D gains of the active mapping
 bool posWaypointAeroPlanPending(void); // core.c: switch WAYPOINT_MODE back on for the aero plan
 fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current);
 void posSetItermSaturation(const fp_vector_t *accSpNed);

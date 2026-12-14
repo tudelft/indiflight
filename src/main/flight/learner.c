@@ -1299,6 +1299,11 @@ void updateLearnedParameters(indiProfile_t* indi, positionProfile_t* pos) {
                 1.f, 255.f);
         pos->vert_i = (uint8_t) constrainu((uint32_t) pos->vert_d * config->positionIRatio / 100, 0, 255);
     }
+    // the same gains for DF (position_df_horizontal_p ...), as when both mappings shared one set
+    pos->df_horz_p = pos->horz_p;
+    pos->df_horz_d = pos->horz_d;
+    pos->df_vert_p = pos->vert_p;
+    pos->df_vert_d = pos->vert_d;
 
     // pos->horz_max_v = 250; // cm/s
     // pos->horz_max_a = 500; // cm/s/s

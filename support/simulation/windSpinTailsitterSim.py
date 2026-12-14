@@ -70,6 +70,7 @@ if __name__=="__main__":
     parser.add_argument("--catapult", required=False, action="store_true", help="Use catapult (sil-only)")
     parser.add_argument("--throw", required=False, action="store_true", help="Use throwing")
     parser.add_argument("--learn", required=False, action="store_true", help="Learn after throw/catapult (sil-only)")
+    parser.add_argument("--seed", required=False, type=int, default=None, help="Seed of the IMU noise (numpy), for repeatable runs, e.g. to compare two builds")
     parser.add_argument("--elevon-freestream-scale", required=False, type=float, default=1., metavar="F", help="Scale the elevon freestream effectiveness of the craft (1: elevonFreestreamFromPropwash, the ratio 5491 of indi_tails_freestream)")
     parser.add_argument("--wind", required=False, nargs=3, type=float, default=[0., 3., 0.], metavar=("N", "E", "D"), help="Wind velocity in NED, m/s (where the air moves TO)")
     parser.add_argument("--spin-period", required=False, type=float, default=10., help="Seconds per revolution (rounded to steps of 100/n s, i.e. n key presses)")
@@ -91,6 +92,9 @@ if __name__=="__main__":
     parser.add_argument("--aero-plan-time", required=False, type=float, default=240., help="With --ext-model-after-waypoints: longest time in seconds for the plan after the model")
     parser.add_argument("--analyse", required=False, action="store_true", help="Decode the log afterwards and print the wind estimate (needs indiflight_log_tools, sil only)")
     args = parser.parse_args()
+    if args.seed is not None:
+        np.random.seed(args.seed)
+
     if args.aero_plan:
         args.waypoints = True
         args.spin_dirs = "none"
