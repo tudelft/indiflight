@@ -117,3 +117,30 @@ cd obj/sim_fs06/flight2 && python ../../../support/simulation/windSpinTailsitter
     --ext-model ../w0_3_0/fits.jsonl --ext-model-after-waypoints 3 --elevon-freestream-scale 0.6 \
     --set ext_model_mode=2 --set ext_model_use_elevon=1
 ```
+
+## With throw and learning: `indi_use_accel_for_thrust` of the learned INDI profile, 2026-12-14
+
+With `learner_apply_indi_profile` / `learner_apply_position_profile` the flight after the learner
+query uses INDI profile 2 and position profile 2. In DarkO_TTH_Opti INDI profile 2 has
+`indi_use_accel_for_thrust = 1` (profile 0: 0, the tag had 1 in profile 2 as well), and position
+profile 2 is NDI at 800 cm/s^2 (the tag's had no mapping line, so DF, at 1000). `--aero-plan --learn`
+now also sets the plan in position profile 2, and `--set ip2.NAME=VALUE` sets INDI profile 2:
+
+```sh
+python support/simulation/windSpinTailsitterSim.py --sil obj/main/indiflight_MOCKUP.so \
+    --sil-profile-txt configs/profiles/DarkO_TTH_Opti.txt --no-vis --no-real-time --wind 0 3 0 \
+    --throw --learn --aero-plan --set pp2.position_attitude_mapping=DF --set ip2.indi_use_accel_for_thrust=0
+```
+
+Fast legs, from reaching 35 m to the last leg:
+
+| learned profiles | n | result | mean / max speed [m/s] | altitude error RMS [m] | max above plan [m] |
+|---|---|---|---|---|---|
+| no learning (profile 0, DF), reference | 1 | ok | 16.1 / 21.5 | 0.9 | +2.2 |
+| pp2 NDI (as committed), accel_for_thrust 1 | 1 | to 181 m | | | |
+| pp2 NDI, accel_for_thrust 0 | 1 | to 164 m | | | |
+| pp2 DF, accel_for_thrust 1 | 3 | to 53-77 m; one sank to the ground after the throw | 13.3-19.0 / 25 | 8.2-19.7 | +18 to +42 |
+| pp2 DF, accel_for_thrust 0 | 3 | ok | 17.1-17.8 / 22 | 0.8-1.0 | +2.2 to +2.7 |
+
+DF with `accel_for_thrust = 0` gives the flight without learning back; with 1 it balloons in every
+run. NDI in position profile 2 balloons either way.

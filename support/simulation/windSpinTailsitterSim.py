@@ -83,7 +83,7 @@ if __name__=="__main__":
     parser.add_argument("--waypoints", required=False, action="store_true", help="After the spin, stop it and fly the waypoint plan of pos_ctl.c (WAYPOINT_MODE)")
     parser.add_argument("--aero-plan", required=False, action="store_true", help="Fly only the aero waypoint plan of pos_ctl.c (positionWaypointsAero: 35 m, fast legs at 25 m/s) after --hover-time, without a companion model: implies --waypoints --spin-dirs none and sets position_waypoint_plan=2")
     parser.add_argument("--waypoint-time", required=False, type=float, default=150., help="Longest time in seconds to fly the waypoint plan")
-    parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6, or pp2.position_max_downwards_accel=1000 for position profile 2. Can be repeated")
+    parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. learner_mode_fx=6, or pp2.position_max_downwards_accel=1000 for position profile 2, ip2.indi_use_accel_for_thrust=0 for INDI profile 2. Can be repeated")
     parser.add_argument("--summary-json", required=False, type=str, metavar="FILE", help="Write the analysis results (needs --analyse) as JSON")
     parser.add_argument("--ext-model", required=False, type=str, metavar="FITS.jsonl", help="Send the last fit of this aero_id output to the FC as the companion would (uplink on the blackbox RX, flight/ext_model.c; sil only). Set ext_model_mode with --set")
     parser.add_argument("--ext-model-at", required=False, type=float, default=None, metavar="S", help="Sim time to start sending the --ext-model fit (default: when the waypoints start)")
@@ -95,6 +95,9 @@ if __name__=="__main__":
         args.waypoints = True
         args.spin_dirs = "none"
         args.set.append("position_waypoint_plan=2")
+        if args.learn:
+            # learner_apply_position_profile switches to the learned position profile (the last one, 2)
+            args.set.append("pp2.position_waypoint_plan=2")
 
     if args.sil and args.hil is not None:
         raise ArgumentTypeError("Cannot have both --hil and --sil")
@@ -213,14 +216,15 @@ if __name__=="__main__":
             name, value = setting.split("=", 1)
             name = name.strip()
             profile_cmd = None
-            if name.startswith("pp") and "." in name: # pp2.position_max_downwards_accel: setting of position profile 2
+            # pp2.position_max_downwards_accel: setting of position profile 2; ip2.indi_use_accel_for_thrust: INDI profile 2
+            if name[:2] in ("pp", "ip") and "." in name:
                 prefix, name = name.split(".", 1)
-                profile_cmd = int(prefix[2:])
+                profile_cmd = ("positionprofile" if prefix[:2] == "pp" else "indiprofile", int(prefix[2:]))
             if profile_cmd is not None:
-                sil.mockup.issueCliCommand(f"positionprofile {profile_cmd}")
+                sil.mockup.issueCliCommand(f"{profile_cmd[0]} {profile_cmd[1]}")
             sil.mockup.issueCliCommand(f"set {name} = {value.strip()}")
             if profile_cmd is not None:
-                sil.mockup.issueCliCommand("positionprofile 0")
+                sil.mockup.issueCliCommand(f"{profile_cmd[0]} 0")
         if args.set:
             # save and re-init, so that the runtime copies (posRuntime, indiRun, ...) use the new settings.
             # Without this, only the stored settings (and the log header) change.
