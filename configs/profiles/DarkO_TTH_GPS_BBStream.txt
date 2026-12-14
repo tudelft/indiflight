@@ -455,7 +455,7 @@ set position_max_downwards_accel = 600
 set position_max_tilt = 45
 set position_yaw_p = 20   # note: posRuntime.yaw_p is not used by the controller (2026-12-04)
 set position_use_thrust_attenuation = 1
-set position_attitude_mapping = DF    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model. DF as in tag valkenburg-2026-10-30 (tagWaypointRepro.md)
+set position_attitude_mapping = NDI    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model. NDI since 2026-12-14; DF (as in tag valkenburg-2026-10-30, tagWaypointRepro.md) after the switch with an applied companion model
 set position_df_phi = 4429,0,0,0,0,0,0,0,664   # DF aero model per mass, 1/m * 1e4, 3x3 row major. The model of tag valkenburg-2026-10-30 (Cxu 0.31 / 0.7 kg; [8] Czw is ignored). 0 (no model) loses about a third of the speed in the SIL
 set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
 set position_df_max_horizontal_speed = 3500   # limits while DF is the active mapping (also the in-flight switch to DF with ext_model); found in the SIL, tagWaypointRepro.md
@@ -479,8 +479,8 @@ positionprofile 2
 # as the initial condition is currently always zero. This may be changed in the future.
 # the default values (values not set here) are the same as for all other profiles
 
-# the learned gains (P, I, D of both loops, yaw_p) are the learner's. Everything else is
-# the same as positionprofile 0, so that learning does not change the limits
+# the learned gains (P, I, D of both loops, yaw_p) are the learner's. The speed and acceleration
+# limits are lower than in positionprofile 0; everything else is the same
 
 # set position_horizontal_p = 63
 # set position_horizontal_i = 4
@@ -491,8 +491,8 @@ positionprofile 2
 # set position_yaw_p = 44
 
 # max velocities in cm/s and cm/s^2
-set position_max_horizontal_speed = 3500
-set position_max_horizontal_accel = 800
+set position_max_horizontal_speed = 500
+set position_max_horizontal_accel = 1000
 set position_max_horizontal_iterm = 1000
 set position_max_vertical_iterm = 500
 set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (with position_integral_frame = NED_HEADING)
@@ -500,10 +500,10 @@ set position_max_horizontal_body_iterm = 100
 set position_integral_frame = BODY
 set position_waypoint_plan = 0
 set position_velocity_ramp = 0
-set position_max_upwards_speed = 500
-set position_max_downwards_speed = 150
-set position_max_upwards_accel = 3000
-set position_max_downwards_accel = 300
+set position_max_upwards_speed = 100
+set position_max_downwards_speed = 100
+set position_max_upwards_accel = 2500
+set position_max_downwards_accel = 500
 
 # max tilt, thrust config
 set position_max_tilt = 45
