@@ -49,7 +49,15 @@ if __name__=="__main__":
     parser.add_argument("--catapult", required=False, action="store_true", help="Use catapult (sil-only)")
     parser.add_argument("--throw", required=False, action="store_true", help="Use throwing")
     parser.add_argument("--learn", required=False, action="store_true", help="Learn after throw/catapult (sil-only)")
+    parser.add_argument("--set", required=False, action="append", default=[], metavar="NAME=VALUE", help="CLI setting applied after the profile was loaded, e.g. position_attitude_mapping=DF, or pp2.position_max_horizontal_accel=800 for position profile 2")
+    parser.add_argument("--time", required=False, type=float, default=600., help="Simulated time in seconds")
+    parser.add_argument("--waypoints-at", required=False, type=float, default=8., metavar="S", help="Switch WAYPOINT_MODE on at this sim time (negative: never)")
+    parser.add_argument("--aero-plan", required=False, action="store_true", help="Fly the aero waypoint plan (positionWaypointsAero: 35 m, fast legs at 25 m/s), the plan of tag valkenburg-2026-10-30: sets position_waypoint_plan=2")
+    parser.add_argument("--old-lift", required=False, action="store_true", help="x-z aero block of tag valkenburg-2026-10-30 (Cxu 0.311, Czu 0.0415, Czw 0.0447) instead of the outdoor fit")
     args = parser.parse_args()
+
+    if args.aero_plan:
+        args.set.append("position_waypoint_plan=2")
 
     if args.sil and args.hil is not None:
         raise ArgumentTypeError("Cannot have both --hil and --sil")
@@ -130,6 +138,10 @@ if __name__=="__main__":
         [-1.613e-04,          0, +1.951e-04,          0, +4.093e-04,          0],
         [         0, -3.538e-03,          0, +7.494e-04,          0, +2.790e-03],
     ], dtype=np.float32)
+    if args.old_lift: # the fit used up to tag valkenburg-2026-12-04
+        Phi[0, 0] = +3.106e-01
+        Phi[0, 2] = Phi[2, 0] = +4.148e-02
+        Phi[2, 2] = +4.465e-02
     # phi = 0
     # Phi = np.array([
     #     [+3.106e-01,          0,          0,          0,          0,          0],
@@ -196,6 +208,21 @@ if __name__=="__main__":
     #%% indiflight configuration, if software in the loop
     if sil is not None:
         sil.mockup.load_profile( args.sil_profile_txt ) if args.sil_profile_txt else None
+        for setting in args.set:
+            name, value = setting.split("=", 1)
+            name = name.strip()
+            profile_cmd = None
+            if name.startswith("pp") and "." in name: # pp2.position_max_downwards_accel: setting of position profile 2
+                prefix, name = name.split(".", 1)
+                profile_cmd = int(prefix[2:])
+            if profile_cmd is not None:
+                sil.mockup.issueCliCommand(f"positionprofile {profile_cmd}")
+            sil.mockup.issueCliCommand(f"set {name} = {value.strip()}")
+            if profile_cmd is not None:
+                sil.mockup.issueCliCommand("positionprofile 0")
+        if args.set:
+            # save and re-init, so that the runtime copies (posRuntime, indiRun, ...) use the new settings
+            sil.mockup.saveConfig()
         sil.mockup.setLogging( not args.no_sil_log )
         sil.mockup.initUros()
 
@@ -237,7 +264,7 @@ if __name__=="__main__":
 
     #%% run loop
     dt = 0.000125 # 8kHz
-    T = 600. # seconds
+    T = args.time # seconds
     dt_rt = None if args.no_real_time else 1*dt
     armed = False
     start_trajectory = False
@@ -253,8 +280,10 @@ if __name__=="__main__":
             sil.mockup.sendPositionSetpoint( [0., 0., -3.], 0. )
             armed = True
 
-        if not start_trajectory and sim.t > 8. and sil is not None:
+        if not start_trajectory and args.waypoints_at >= 0. and sim.t > args.waypoints_at and sil is not None:
+            # once, as the rising edge of the switch: the firmware switches it off when the plan is finished
             sil.mockup.enableFlightMode(flightModeFlags.WAYPOINT_MODE)
+            start_trajectory = True
         #     # start trajectory tracking at 8*0.5 = 4m/s target speed
         #     sil.mockup.sendKeyboard('1')
         #     # sil.mockup.sendPositionSetpoint( [4., 0., -1.5], 0. )
