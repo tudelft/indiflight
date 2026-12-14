@@ -78,6 +78,14 @@ typedef struct positionProfile_s {
     // DF craft model (pos_att_df.c), per mass, so the absolute mass is not needed:
     int16_t df_phi[9];                     // 1/m * 1e4: aero model, row major 3x3 in the hover frame (spf = -|v| * PHI * v_body)
     uint16_t df_k[POSITION_DF_MAX_ACT];    // (m/s^2)/(rad/s)^2 * 1e9: thrust per omega^2 of each actuator along -z of the hover frame, 0 = not a thrust source. Set by the learner
+    // speed and acceleration limits while DF is the active mapping (posActiveAttitudeMapping()); the
+    // horz_max_v ... vert_max_a_down above are those of NDI and INDI
+    uint16_t df_horz_max_v; // cm/s
+    uint16_t df_horz_max_a; // cm/s/s
+    uint16_t df_vert_max_v_up; // cm/s
+    uint16_t df_vert_max_v_down; // cm/s
+    uint16_t df_vert_max_a_up; // cm/s/s
+    uint16_t df_vert_max_a_down; // cm/s/s
 } positionProfile_t;
 
 typedef struct positionWaypoint_s {
@@ -88,12 +96,22 @@ typedef struct positionWaypoint_s {
     float heading; // yaw setpoint in rad; if > 0, yaw is tracked (trackPsi), otherwise yaw is free
 } positionWaypoint_t;
 
+// speed and acceleration limits of the position loop, one set per mapping (posLimits())
+typedef struct positionLimits_s {
+    float horz_max_v; // m/s
+    float horz_max_a; // m/s/s
+    float vert_max_v_up; // m/s
+    float vert_max_v_down; // m/s
+    float vert_max_a_up; // m/s/s
+    float vert_max_a_down; // m/s/s
+} positionLimits_t;
+
 typedef struct positionRuntime_s {
     float horz_p; // m/s/s per m 
     float horz_i; // m/s/s per m/s * s
     float horz_d; // m/s/s per m/s
-    float horz_max_v; // m/s
-    float horz_max_a; // m/s/s
+    positionLimits_t lim_ndi; // NDI and INDI: position_max_horizontal_speed ... position_max_downwards_accel
+    positionLimits_t lim_df;  // DF: position_df_max_horizontal_speed ... position_df_max_downwards_accel
     float max_tilt;   // rad
     float horz_max_iterm; // m/s
     float horz_body_i; // m/s/s per m/s * s
@@ -106,10 +124,6 @@ typedef struct positionRuntime_s {
     float vert_p; // m/s/s per m
     float vert_i; // m/s/s per m/s * s
     float vert_d; // m/s/s per m/s
-    float vert_max_v_up; // m/s 
-    float vert_max_v_down; // m/s 
-    float vert_max_a_up; // m/s/s
-    float vert_max_a_down; // m/s/s
     float vert_max_iterm; // m/s
     float yaw_p; // deg/s per deg
     float weathervane_p; // deg/s per deg
@@ -141,6 +155,7 @@ extern fp_vector_t rateSpBodyFromPos;
 
 void resetIterms();
 position_attitude_mapping_t posActiveAttitudeMapping(void);
+const positionLimits_t *posLimits(void); // the limits of the active mapping
 bool posWaypointAeroPlanPending(void); // core.c: switch WAYPOINT_MODE back on for the aero plan
 fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current);
 void posSetItermSaturation(const fp_vector_t *accSpNed);

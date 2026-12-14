@@ -54,7 +54,7 @@
 #error "USE_LOCAL_POSITION require the use of USE_EKF"
 #endif
 
-PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 8);
+PG_REGISTER_ARRAY_WITH_RESET_FN(positionProfile_t, POSITION_PROFILE_COUNT, positionProfiles, PG_POSITION_PROFILE, 9);
 
 void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
     for (int i = 0; i < POSITION_PROFILE_COUNT; i++) {
@@ -90,6 +90,12 @@ void pgResetFn_positionProfiles(positionProfile_t *positionProfiles) {
         }
         p->df_k[0] = 2019;
         p->df_k[1] = 2019;
+        p->df_horz_max_v = 250;
+        p->df_horz_max_a = 500;
+        p->df_vert_max_v_up = 100;
+        p->df_vert_max_v_down = 100;
+        p->df_vert_max_a_up = 500;
+        p->df_vert_max_a_down = 500;
         p->yaw_p = 30;
         p->weathervane_p = 0;
         p->weathervane_min_v = 200;
@@ -492,17 +498,23 @@ void initPositionRuntime(void) {
     posRuntime.horz_p = p->horz_p * 0.1f;
     posRuntime.horz_i = p->horz_i * 0.1f;
     posRuntime.horz_d = MAX(p->horz_d, 1) * 0.1f;
-    posRuntime.horz_max_v = p->horz_max_v * 0.01f;
-    posRuntime.horz_max_a = p->horz_max_a * 0.01f; 
+    posRuntime.lim_ndi.horz_max_v = p->horz_max_v * 0.01f;
+    posRuntime.lim_ndi.horz_max_a = p->horz_max_a * 0.01f;
+    posRuntime.lim_ndi.vert_max_v_up = p->vert_max_v_up * 0.01f;
+    posRuntime.lim_ndi.vert_max_v_down = p->vert_max_v_down * 0.01f;
+    posRuntime.lim_ndi.vert_max_a_up = p->vert_max_a_up * 0.01f;
+    posRuntime.lim_ndi.vert_max_a_down = p->vert_max_a_down * 0.01f;
+    posRuntime.lim_df.horz_max_v = p->df_horz_max_v * 0.01f;
+    posRuntime.lim_df.horz_max_a = p->df_horz_max_a * 0.01f;
+    posRuntime.lim_df.vert_max_v_up = p->df_vert_max_v_up * 0.01f;
+    posRuntime.lim_df.vert_max_v_down = p->df_vert_max_v_down * 0.01f;
+    posRuntime.lim_df.vert_max_a_up = p->df_vert_max_a_up * 0.01f;
+    posRuntime.lim_df.vert_max_a_down = p->df_vert_max_a_down * 0.01f;
     posRuntime.horz_max_iterm = p->horz_max_iterm * 0.01f;
     posRuntime.max_tilt = DEGREES_TO_RADIANS(p->max_tilt);
     posRuntime.vert_p = p->vert_p * 0.1f;
     posRuntime.vert_i = p->vert_i * 0.1f;
     posRuntime.vert_d = MAX(p->vert_d, 1) * 0.1f;
-    posRuntime.vert_max_v_up = p->vert_max_v_up * 0.01f;
-    posRuntime.vert_max_v_down = p->vert_max_v_down * 0.01f;
-    posRuntime.vert_max_a_up = p->vert_max_a_up * 0.01f;
-    posRuntime.vert_max_a_down = p->vert_max_a_down * 0.01f;
     posRuntime.vert_max_iterm = p->vert_max_iterm * 0.01f;
     posRuntime.horz_body_i = p->horz_body_i * 0.1f;
     posRuntime.horz_body_max_iterm = p->horz_body_max_iterm * 0.01f;
@@ -640,6 +652,13 @@ position_attitude_mapping_t posActiveAttitudeMapping(void) {
     return posRuntime.attitude_mapping;
 }
 
+// Speed and acceleration limits of the mapping in use: DF has its own (a tailsitter in forward flight
+// can't brake or turn like a multirotor in hover), NDI and INDI share position_max_*. Follows the
+// in-flight switch to DF with the companion's model.
+const positionLimits_t *posLimits(void) {
+    return (posActiveAttitudeMapping() == POSITION_ATTITUDE_MAPPING_DF) ? &posRuntime.lim_df : &posRuntime.lim_ndi;
+}
+
 // Integrate the NED velocity error (setpoint - estimate) and return the acceleration setpoint
 // of the integrators in NED. Call once per loop; posSetItermSaturation() pauses the integration.
 fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current) {
@@ -694,8 +713,9 @@ fp_vector_t posIntegralAccNed(const fp_vector_t *velErrorNed, timeUs_t current) 
 
 // anti-windup: pause integration while the (unconstrained) acceleration setpoint exceeds the limits
 void posSetItermSaturation(const fp_vector_t *accSpNed) {
-    accSpXYSaturated = hypotf(accSpNed->V.X, accSpNed->V.Y) > posRuntime.horz_max_a;
-    accSpZSaturated = (accSpNed->V.Z < -posRuntime.vert_max_a_up) || (accSpNed->V.Z > posRuntime.vert_max_a_down);
+    const positionLimits_t *lim = posLimits();
+    accSpXYSaturated = hypotf(accSpNed->V.X, accSpNed->V.Y) > lim->horz_max_a;
+    accSpZSaturated = (accSpNed->V.Z < -lim->vert_max_a_up) || (accSpNed->V.Z > lim->vert_max_a_down);
 }
 
 void posArrestMotion(void) {
@@ -915,9 +935,10 @@ void posGetVelSpNedFromPosSp(void) {
     posSpNed.vel.V.Z = posError.V.Z * vertPCasc;
 
     // constrain magnitude here
-    VEC3_CONSTRAIN_XY_LENGTH(posSpNed.vel, posRuntime.horz_max_v);
+    const positionLimits_t *lim = posLimits();
+    VEC3_CONSTRAIN_XY_LENGTH(posSpNed.vel, lim->horz_max_v);
 
-    posSpNed.vel.V.Z = constrainf(posSpNed.vel.V.Z, -posRuntime.vert_max_v_up, posRuntime.vert_max_v_down);
+    posSpNed.vel.V.Z = constrainf(posSpNed.vel.V.Z, -lim->vert_max_v_up, lim->vert_max_v_down);
 
     // the waypoint limit is a ground speed: it limits only the horizontal setpoint. Scaling the
     // whole vector let a large horizontal error squash the altitude correction (the craft
@@ -935,8 +956,9 @@ void posGetVelSpNedFromSticks(void) {
 #define POSCTL_VEL_BEARING_THRESH_CMS 300
 
     // get velocity setpoints from sticks in body frame
-    float velSpBodyX = -getRcDeflection(PITCH) * posRuntime.horz_max_v;
-    float velSpBodyY = getRcDeflection(ROLL) * posRuntime.horz_max_v;
+    const positionLimits_t *lim = posLimits();
+    float velSpBodyX = -getRcDeflection(PITCH) * lim->horz_max_v;
+    float velSpBodyY = getRcDeflection(ROLL) * lim->horz_max_v;
 
     // hysteresis: enter velocity-bearing when speed > 3.0 m/s, exit when < 2.5 m/s
     velEstNedFilt.V.X = biquadFilterApply(&posVelFilter[0], velEstNed.V.X);
@@ -971,7 +993,7 @@ void posGetVelSpNedFromSticks(void) {
     float normThrottle = (rcCommand[THROTTLE] - 1000.f) * 1e-3f; // 0..1
     normThrottle -= 0.5f; // -0.5 .. +0.5
     normThrottle *= 2.f; // -1 .. +1
-    posSpNed.vel.V.Z = (normThrottle) > 0 ? (-normThrottle * posRuntime.vert_max_v_up) : (-normThrottle * posRuntime.vert_max_v_down);
+    posSpNed.vel.V.Z = (normThrottle) > 0 ? (-normThrottle * lim->vert_max_v_up) : (-normThrottle * lim->vert_max_v_down);
 }
 
 // position_velocity_ramp: rate limit of the velocity setpoint (posSpNed.vel), so a new waypoint
@@ -1047,12 +1069,13 @@ void posGetAccSpNed(timeUs_t current) {
 
 // acceleration setpoint limits of the position profile (position control and trajectory tracker)
 void posConstrainAccSp(fp_vector_t *accSpNed) {
+    const positionLimits_t *lim = posLimits();
     const float horz = hypotf(accSpNed->V.X, accSpNed->V.Y);
-    if (horz > posRuntime.horz_max_a) {
-        accSpNed->V.X *= posRuntime.horz_max_a / horz;
-        accSpNed->V.Y *= posRuntime.horz_max_a / horz;
+    if (horz > lim->horz_max_a) {
+        accSpNed->V.X *= lim->horz_max_a / horz;
+        accSpNed->V.Y *= lim->horz_max_a / horz;
     }
-    accSpNed->V.Z = constrainf(accSpNed->V.Z, -posRuntime.vert_max_a_up, posRuntime.vert_max_a_down);
+    accSpNed->V.Z = constrainf(accSpNed->V.Z, -lim->vert_max_a_up, lim->vert_max_a_down);
 }
 
 

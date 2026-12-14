@@ -2993,6 +2993,12 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_K, "%d,%d,%d,%d,%d,%d,%d,%d",
             posProfile->df_k[0], posProfile->df_k[1], posProfile->df_k[2], posProfile->df_k[3],
             posProfile->df_k[4], posProfile->df_k[5], posProfile->df_k[6], posProfile->df_k[7]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_MAX_HORIZONTAL_SPEED, "%d",  posProfile->df_horz_max_v);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_MAX_HORIZONTAL_ACCEL, "%d",  posProfile->df_horz_max_a);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_MAX_UPWARDS_SPEED, "%d",  posProfile->df_vert_max_v_up);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_MAX_DOWNWARDS_SPEED, "%d",  posProfile->df_vert_max_v_down);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_MAX_UPWARDS_ACCEL, "%d",  posProfile->df_vert_max_a_up);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_DF_MAX_DOWNWARDS_ACCEL, "%d",  posProfile->df_vert_max_a_down);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_MAX_TILT, "%d",  posProfile->max_tilt);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_VERTICAL_P, "%d",  posProfile->vert_p);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POSITION_VERTICAL_I, "%d",  posProfile->vert_i);

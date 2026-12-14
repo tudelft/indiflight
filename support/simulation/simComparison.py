@@ -21,7 +21,7 @@ from pyFlightPlotter import Quadrotor, Tailsitter
 
 
 
-from PyNDIflight.crafts import MultiRotor, TailsitterPhi
+from PyNDIflight.crafts import MultiRotor, TailsitterPhiFF, elevonFreestreamFromPropwash
 
 
 def build_multirotor_model():
@@ -36,7 +36,7 @@ def build_multirotor_model():
 
 
 def build_tailsitter_model():
-    tail = TailsitterPhi()
+    tail = TailsitterPhiFF() # with the freestream elevon effectiveness (elevonFreestreamFromPropwash)
     tail.setInertia(m=0.564, I=np.diag([5.73e-3, 1.35e-3, 5.43e-3]))
 
     phi = 3.297e-1
@@ -55,7 +55,7 @@ def build_tailsitter_model():
     d0 = np.array([-3.618e-01, -1.540e-01], dtype=np.float32)
 
     tail.setPhiModel(phi, Phi)
-    tail.setElevonModel(cd, cdd, cddd, d0)
+    tail.setElevonModel(cd, cdd, cddd, elevonFreestreamFromPropwash(cd, k=1.413e-06), d0)
 
     tail.setRotor(0, X=[1.104e-02, -1.064e-01, -7.000e-02], ax=[1.558e-01, 0.000e00, -9.878e-01], k=1.413e-06, cm=-6.938e-04, wmax=2700.0, tau=0.035, kESC=0.4, I=2.842e-6)
     tail.setRotor(1, X=[1.104e-02, +1.064e-01, -7.000e-02], ax=[1.558e-01, 0.000e00, -9.878e-01], k=1.413e-06, cm=+6.938e-04, wmax=2700.0, tau=0.035, kESC=0.4, I=2.842e-6)

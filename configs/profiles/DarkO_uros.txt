@@ -376,6 +376,12 @@ set position_use_thrust_attenuation = 0
 set position_attitude_mapping = NDI   # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
 set position_df_phi = 4429,0,0,0,0,0,0,0,664
 set position_df_k = 2019,2019,0,0,0,0,0,0
+set position_df_max_horizontal_speed = 100   # limits while DF is the active mapping; NDI and INDI use position_max_*
+set position_df_max_horizontal_accel = 700
+set position_df_max_upwards_speed = 100
+set position_df_max_downwards_speed = 50
+set position_df_max_upwards_accel = 1500
+set position_df_max_downwards_accel = 200
 set position_waypoints_into_wind = 0   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 
 
@@ -414,6 +420,12 @@ set position_use_thrust_attenuation = 1
 set position_attitude_mapping = NDI   # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
 set position_df_phi = 4429,0,0,0,0,0,0,0,664
 set position_df_k = 2019,2019,0,0,0,0,0,0
+set position_df_max_horizontal_speed = 500   # limits while DF is the active mapping; NDI and INDI use position_max_*
+set position_df_max_horizontal_accel = 1000
+set position_df_max_upwards_speed = 100
+set position_df_max_downwards_speed = 100
+set position_df_max_upwards_accel = 2500
+set position_df_max_downwards_accel = 500
 set position_waypoints_into_wind = 0   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 
 

@@ -81,6 +81,13 @@ attitude/thrust/rate setpoints is selected per position profile with
   mapping with `INDI_IS_TAILSITTER` or `LEARNER_IS_TAILSITTER`. DF ignores the
   axial force `Phi[2][2]` (Czw), also the companion's: it is not identifiable in
   flight. No controller uses Czw; the tailsitter sims use 0.014 (outdoor fits).
+  DF has its own speed and acceleration limits (`position_df_max_horizontal_speed`
+  ... `position_df_max_downwards_accel`); NDI and INDI use `position_max_*`.
+  `posLimits()` returns the set of `posActiveAttitudeMapping()`, so the limits follow
+  the in-flight switch to DF with the companion's model. A tailsitter in forward flight
+  can't brake or turn like one in hover: the DarkO TTH profiles fly DF with 1200 cm/s^2
+  horizontally (600 would halve the speed on the aero plan) and keep 600 for NDI
+  (`support/simulation/tagWaypointRepro.md`).
 
 The integral of the velocity error (`posIntegralAccNed()`) is shared by
 `posGetAccSpNed()` and the trajectory tracker (also in spin mode); the tracker

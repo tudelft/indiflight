@@ -19,8 +19,24 @@ the outdoor fit (Cxu 0.0955). `--set NAME=VALUE` overrides profile settings (as 
 `DarkO_TTH_Opti` position profile 0 had `position_attitude_mapping = NDI`, `position_df_phi = 0` and
 `position_max_horizontal_accel = 600`. The tag always used DF (with the model above, which is the
 firmware default of `position_df_phi`) and 1200. Restoring those two settings restores the tag's
-tracking. The rest of profile 0 (vertical P/D 50/50, downward acceleration limit 1000) is kept: it is
+tracking. The rest of profile 0 (vertical P/D 50/50, downward acceleration limit 1000, now the DF one) is kept: it is
 as good as the tag's 8/15 and 600 with the old lift, and better with the new one.
+
+The speed and acceleration limits are now per mapping: `position_df_max_*` while DF is active,
+`position_max_*` for NDI and INDI (`posLimits()`, `pos_ctl.c`). The DarkO TTH profiles have
+position profile 0 on DF with the model of the tag and
+
+| limit | NDI / INDI (`position_max_*`, as DarkO_TTH_GPS_BBStream on dev/return-path) | DF (`position_df_max_*`) |
+|---|---|---|
+| horizontal speed [cm/s] | 3500 | 3500 |
+| horizontal acceleration [cm/s^2] | 600 | 1200 |
+| upwards / downwards speed [cm/s] | 500 / 150 | 500 / 150 |
+| upwards / downwards acceleration [cm/s^2] | 3000 / 600 | 3000 / 1000 |
+
+Profile 2 (the learned one) keeps its mapping and NDI limits and gets the same DF limits, which
+apply when the companion's model switches it to DF. The other profiles got DF limits equal to their
+NDI ones, so nothing changes for them. The table below was flown before the split, with the single
+set of limits given in each row; the TTH rows ("TTH now") are the DF limits above.
 
 ## Results
 
@@ -50,10 +66,17 @@ for both lifts; a model fitted to the new craft is not better.
 
 ## windSpinTailsitterSim.py --aero-plan
 
-The aero plan in `windSpinTailsitterSim.py` (0.564 kg, `TailsitterPhi`) does not reproduce the tag
-with the new lift, whatever the profile (DF with either model, accelerations 600 to 1200, speed limits
-17 to 25 m/s): the craft balloons 30 to 120 m in the turns. Its elevons have only the prop wash
-(`TailsitterPhi`, no freestream term as in `TailsitterPhiFF`); with the low drag of the new lift the
-thrust, and so the elevon authority, drops at speed, the elevons saturate (u2/u3 at 0.4) and DF asks
-for reverse thrust when braking. With the old lift and the tag's position profile it does fly the
-plan (41 s, 12.9 / 17.5 m/s, altitude RMS 1.1 m). Use `simpleTailsitterSim.py` for this comparison.
+Until this change `windSpinTailsitterSim.py` (0.564 kg) used `TailsitterPhi`, whose elevons have
+only the prop wash. With the low drag of the new lift the thrust, and with it the elevon authority,
+dropped at speed: the elevons saturated (u2/u3 at 0.4), DF asked for reverse thrust when braking,
+and the craft ballooned 30 to 120 m in the turns, whatever the profile (DF with either model,
+accelerations 600 to 1200, speed limits 17 to 25 m/s). All tailsitter sims now use
+`TailsitterPhiFF` with `elevonFreestreamFromPropwash()` (`PyNDIflight/crafts.py`, the formula
+`simpleTailsitterSim.py` had inline). With that and the TTH profile above:
+
+| sim | lift | loop [s] | mean / max ground speed [m/s] | altitude error RMS / max [m] |
+|---|---|---|---|---|
+| windSpinTailsitterSim, `TailsitterPhiFF` | new | 35.1 | 15.9 / 21.5 | 1.1 / +2.5 |
+| simpleTailsitterSim | new | 34.9 | 16.1 / 21.2 | 0.8 / +1.3 |
+| simpleTailsitterSim | old | 42.8 | 12.4 / 17.5 | 0.6 / +0.4 |
+| simpleTailsitterSim, `--set position_attitude_mapping=NDI` (NDI limits) | new | 60.7 | 8.2 / 12.2 | 1.2 / +1.3 |

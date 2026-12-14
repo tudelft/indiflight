@@ -27,7 +27,7 @@ import pickle
 from types import SimpleNamespace
 import yaml
 
-from PyNDIflight.crafts import TailsitterPhi, IMU
+from PyNDIflight.crafts import TailsitterPhiFF, IMU, elevonFreestreamFromPropwash
 from PyNDIflight.interfaces import IndiflightSITLWrapper, visApp
 from PyNDIflight.sim import Sim
 
@@ -155,10 +155,12 @@ def get_base_model():
 
 
 def create_tail_from_params(base, params):
-    tail = TailsitterPhi()
+    tail = TailsitterPhiFF() # with the freestream elevon effectiveness (elevonFreestreamFromPropwash)
     tail.setInertia(m=float(params["m"]), I=np.diag(params["I_diag"]))
     tail.setPhiModel(base["phi"], base["Phi"])
-    tail.setElevonModel(params["cd"], base["cdd"], base["cddd"], base["d0"])
+    # freestream effectiveness from the sampled cd and the nominal k: it depends on the elevon area, not the propeller
+    cd_qinf = elevonFreestreamFromPropwash(params["cd"], k=base["rotors"][0]["k"])
+    tail.setElevonModel(params["cd"], base["cdd"], base["cddd"], cd_qinf, base["d0"])
 
     for idx, rotor in enumerate(base["rotors"]):
         tail.setRotor(

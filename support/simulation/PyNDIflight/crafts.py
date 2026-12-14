@@ -35,6 +35,18 @@ from .helpers import (
     elevonForcesMomentsFreestream,
     )
 
+def elevonFreestreamFromPropwash(cd, k, prop_diameter=5*25.4e-3):
+    """Freestream elevon effectiveness cd_qinf of TailsitterPhiFF from the prop wash one cd.
+
+    Assumes the freestream acts on as much elevon area as the prop wash: cd * w^2 in hover equals
+    cd_qinf * qinf at the dynamic pressure of the hover disk velocity (actuator disk,
+    F = k w^2 = RHO A Vdisk^2 / 2). That gives cd_qinf = cd * A / k, independent of the mass.
+    Without it (TailsitterPhi) the elevons lose their authority with the thrust in fast forward
+    flight, which the real craft doesn't."""
+    area = np.pi * (0.5 * prop_diameter)**2
+    return np.asarray(cd, dtype=np.float32) * np.float32(area / k)
+
+
 class Rotor:
     def __init__(self, r=[0., 0., 0.], axis=[0., 0., -1.], wmax=4900., Tmax=4.5, kESC=0.5, cm=0.01, tau=0.02, Izz=1e-6, dir='rh'):
         self.r = np.asarray(r, dtype=np.float32)

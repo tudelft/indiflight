@@ -425,8 +425,8 @@ set position_vertical_i = 5
 set position_vertical_d = 50
 
 # max velocities in cm/s and cm/s^2
-set position_max_horizontal_speed = 3500
-set position_max_horizontal_accel = 1200   # as tag valkenburg-2026-10-30. 600 was for NDI (less pitch, less ballooning); with DF, 600 halves the speed on the aero plan (tagWaypointRepro.md)
+set position_max_horizontal_speed = 3500   # NDI and INDI (DF: position_df_max_*), as DarkO_TTH_GPS_BBStream on dev/return-path
+set position_max_horizontal_accel = 600
 set position_max_horizontal_iterm = 1000   # cm/s, limit of the integrated velocity error (times s)
 set position_max_vertical_iterm = 500   # cm/s. Was needed while the integral was in the tilted body frame (horizontal error leaked into z)
 set position_horizontal_body_i = 0   # m/s/s per m/s*s *10: integral in the heading frame for craft-fixed forces (with position_integral_frame = NED_HEADING)
@@ -437,7 +437,7 @@ set position_velocity_ramp = 0   # cm/s/s rate limit of the velocity setpoint, 0
 set position_max_upwards_speed = 500
 set position_max_downwards_speed = 150
 set position_max_upwards_accel = 3000
-set position_max_downwards_accel = 1000   # was 600: thrust must be able to cancel the wing lift
+set position_max_downwards_accel = 600
 
 # max tilt, yaw gain * 10, thrust config
 set position_max_tilt = 45
@@ -446,6 +446,12 @@ set position_use_thrust_attenuation = 1
 set position_attitude_mapping = DF    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model. DF as in tag valkenburg-2026-10-30 (tagWaypointRepro.md)
 set position_df_phi = 4429,0,0,0,0,0,0,0,664   # DF aero model per mass, 1/m * 1e4, 3x3 row major. The model of tag valkenburg-2026-10-30 (Cxu 0.31 / 0.7 kg; [8] Czw is ignored). 0 (no model) loses about a third of the speed in the SIL
 set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
+set position_df_max_horizontal_speed = 3500   # limits while DF is the active mapping (also the in-flight switch to DF with ext_model); found in the SIL, tagWaypointRepro.md
+set position_df_max_horizontal_accel = 1200
+set position_df_max_upwards_speed = 500
+set position_df_max_downwards_speed = 150
+set position_df_max_upwards_accel = 3000
+set position_df_max_downwards_accel = 1000
 set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 set position_stick_takeover = 0   # 1: stick movement takes over in position mode (velocity up to position_max_horizontal_speed)
 
@@ -488,8 +494,14 @@ set position_max_tilt = 45
 set position_weathervane_p = 0
 set position_use_thrust_attenuation = 1
 set position_attitude_mapping = NDI    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model
-set position_df_phi = 0,0,0,0,0,0,0,0,0   # DF aero model per mass, 1/m * 1e4, 3x3 row major. 0: no model, the incremental term carries the aero forces
+set position_df_phi = 4429,0,0,0,0,0,0,0,664   # DF aero model per mass, 1/m * 1e4, 3x3 row major. The model of tag valkenburg-2026-10-30 (Cxu 0.31 / 0.7 kg; [8] Czw is ignored). 0 (no model) loses about a third of the speed in the SIL
 set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
+set position_df_max_horizontal_speed = 3500   # limits while DF is the active mapping (also the in-flight switch to DF with ext_model); found in the SIL, tagWaypointRepro.md
+set position_df_max_horizontal_accel = 1200
+set position_df_max_upwards_speed = 500
+set position_df_max_downwards_speed = 150
+set position_df_max_upwards_accel = 3000
+set position_df_max_downwards_accel = 1000
 set position_waypoints_into_wind = 1   # 1: turn the waypoint plan so its headwind legs point into the estimated wind
 set position_stick_takeover = 0   # 1: stick movement takes over in position mode (velocity up to position_max_horizontal_speed)
 

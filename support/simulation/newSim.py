@@ -3,7 +3,7 @@ import numpy as np
 from tqdm import tqdm
 import threading
 
-from PyNDIflight.crafts import TailsitterPhi, IMU
+from PyNDIflight.crafts import TailsitterPhiFF, IMU, elevonFreestreamFromPropwash
 from PyNDIflight.interfaces import visApp, visData
 from PyNDIflight.sim import Sim
 
@@ -12,7 +12,7 @@ from pyFlightPlotter import Quadrotor, Tailsitter, BlittedCursor
 
 from IPython import get_ipython
 
-tail = TailsitterPhi()
+tail = TailsitterPhiFF() # with the freestream elevon effectiveness (elevonFreestreamFromPropwash)
 tail.setInertia(m=0.5, I=np.diag([6e-3, 2e-3, 6.5e-3]))
 
 phi = 3.370e-01
@@ -30,7 +30,7 @@ cddd = np.array([         0,          0,          0,          0, -2.961e-05,    
 d0   = np.array([-3.665e-01, -1.602e-01], dtype=np.float32)
 
 tail.setPhiModel(phi, Phi)
-tail.setElevonModel(cd, cdd, cddd, d0)
+tail.setElevonModel(cd, cdd, cddd, elevonFreestreamFromPropwash(cd, k=1.254e-06), d0)
 
 tail.setRotor(0, X=[1.124e-02, -1.260e-01, -7.000e-02], ax=[1.585e-01, 0.000e+00, -9.874e-01], k=1.254e-06, cm=-1.856e-03, wmax=3000., tau=0.03, kESC=0.5, I=3.336e-6) # RR
 tail.setRotor(1, X=[1.124e-02, +1.260e-01, -7.000e-02], ax=[1.585e-01, 0.000e+00, -9.874e-01], k=1.254e-06, cm=+1.856e-03, wmax=3000., tau=0.03, kESC=0.5, I=3.336e-6) # FR

@@ -44,7 +44,7 @@ import threading
 import os
 import sys
 
-from PyNDIflight.crafts import Tailsitter, TailsitterPhi, IMU
+from PyNDIflight.crafts import Tailsitter, TailsitterPhiFF, IMU, elevonFreestreamFromPropwash
 from PyNDIflight.interfaces import Mocap, IndiflightHIL, IndiflightSITLWrapper, visApp, visData
 from PyNDIflight.sim import Sim
 
@@ -136,7 +136,7 @@ if __name__=="__main__":
     # tail.setRotor(0, X=[-0.01, -0.13, -0.07], k=1.e-6, cm=-0.005, wmax=3000., tau=0.03, kESC=0.5, I=2e-6) # RR
     # tail.setRotor(1, X=[-0.01, +0.13, -0.07], k=1.e-6, cm=+0.005, wmax=3000., tau=0.03, kESC=0.5, I=2e-6) # FR
 
-    tail = TailsitterPhi()
+    tail = TailsitterPhiFF() # with the freestream elevon effectiveness (elevonFreestreamFromPropwash)
     tail.setInertia(m=0.564, I=np.diag([5.73e-3, 1.35e-3, 5.43e-3]))
 
     # with d0 only for yaw
@@ -183,7 +183,7 @@ if __name__=="__main__":
 
     tail.setPhiModel(phi, Phi)
     tail.setWind(args.wind)
-    tail.setElevonModel(cd, cdd, cddd, d0)
+    tail.setElevonModel(cd, cdd, cddd, elevonFreestreamFromPropwash(cd, k=1.413e-06), d0)
 
     tail.setRotor(0, X=[1.104e-02, -1.064e-01, -7.000e-02], ax=[1.558e-01, 0.000e+00, -9.878e-01], k=1.413e-06, cm=-6.938e-04, wmax=3000., tau=0.03, kESC=0.5, I=2.842e-6) # RR
     tail.setRotor(1, X=[1.104e-02, +1.064e-01, -7.000e-02], ax=[1.558e-01, 0.000e+00, -9.878e-01], k=1.413e-06, cm=+6.938e-04, wmax=3000., tau=0.03, kESC=0.5, I=2.842e-6) # FR

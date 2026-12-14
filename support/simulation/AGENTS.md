@@ -81,6 +81,18 @@ of motor command, so the absolute mass and size of the craft are free.
   `self.rotors`. They are stale, so don't call them. Compute G1 from `r_X`, `r_ax`, `r_k`,
   `r_wmax`, `r_cm` and the mass/inertia instead.
 
+## Tailsitter elevons: freestream effectiveness
+
+The tailsitter sims use `TailsitterPhiFF`, whose elevons get the freestream as well as the prop
+wash: `setElevonModel(cd, cdd, cddd, cd_qinf, d0)` with
+`cd_qinf = elevonFreestreamFromPropwash(cd, k)` (`PyNDIflight/crafts.py`, `cd * A_prop / k`:
+the freestream acts on as much elevon area as the prop wash). `TailsitterPhi` has only the prop
+wash term, so its elevons lose their authority with the thrust in fast forward flight. With the
+low drag of the outdoor lift fit the thrust is small at 20 m/s, the elevons saturated and the craft
+ballooned 30 to 120 m in the turns of the aero plan (`support/simulation/tagWaypointRepro.md`).
+Don't build a sim craft from `TailsitterPhi`; it stays for the log analysis scripts
+(`support/LogAnalysis/`), which evaluate fitted prop wash models.
+
 ## Learner build flags that override the profile
 
 These flags are set in the profile build-flag headers (for example HexDemo):
