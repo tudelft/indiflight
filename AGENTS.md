@@ -87,14 +87,13 @@ attitude/thrust/rate setpoints is selected per position profile with
   NDI and INDI use `position_max_*` and `position_horizontal_p` ... `position_vertical_d`.
   `posLimits()` and `posGains()` return the set of `posActiveAttitudeMapping()`, so they follow
   the in-flight switch to DF with the companion's model. The learner writes its learned
-  gains into both sets. The profiles set the DF gains equal to the NDI ones. A tailsitter in forward flight
-  can't brake or turn like one in hover: the DarkO TTH profiles give DF 1200 cm/s^2
-  horizontally (600 would halve the speed on the aero plan) and keep 600 for NDI
-  (`support/simulation/tagWaypointRepro.md`). Since 2026-12-14 they fly NDI in position
-  profile 0 (DF only after the switch with an applied companion model), so without a
-  model the aero plan flies at NDI's 600; set `position_attitude_mapping = DF` to
-  reproduce the DF SIL results. The learned position profile 2 has lower limits
-  (500 cm/s horizontally, 100 cm/s vertically).
+  gains into both sets. The profiles set the DF gains equal to the NDI ones, except the
+  DarkO TTH profiles (DF 12/10, NDI 25/22 horizontally and 50/50 vertically). A tailsitter in
+  forward flight can't brake or turn like one in hover: the DarkO TTH profiles fly DF in
+  position profile 0 with 1600 cm/s^2 horizontally (1200 in the SIL results of
+  `support/simulation/tagWaypointRepro.md`, where 600 halved the speed on the aero plan) and
+  keep 600 for NDI. Their learned position profile 2 has lower limits (500 cm/s horizontally,
+  100 cm/s vertically).
 
 The integral of the velocity error (`posIntegralAccNed()`) is shared by
 `posGetAccSpNed()` and the trajectory tracker (also in spin mode); the tracker
