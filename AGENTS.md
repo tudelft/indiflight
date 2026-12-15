@@ -93,7 +93,9 @@ attitude/thrust/rate setpoints is selected per position profile with
   position profile 0 with 1600 cm/s^2 horizontally (1200 in the SIL results of
   `support/simulation/tagWaypointRepro.md`, where 600 halved the speed on the aero plan) and
   keep 600 for NDI. Their learned position profile 2 has lower limits (500 cm/s horizontally,
-  100 cm/s vertically).
+  100 cm/s vertically). DarkO_TTH_GPS_BBStream maps NDI in position profile 0 and flies DF only once
+  the companion's model is applied (`ext_model_switch_df`): with DF and the old `position_df_phi` the
+  SIL craft fell to the ground on the fast 12 m legs (`support/LogAnalysis/aeroIdPrimer.md`).
 
 The integral of the velocity error (`posIntegralAccNed()`) is shared by
 `posGetAccSpNed()` and the trajectory tracker (also in spin mode); the tracker
@@ -153,7 +155,7 @@ on all fit phases), `spin` (as global, wind from the spin phase only) and `--win
 (grid, 2-D quadratic vertex, finer grids, exact fit at the vertex). Only `direction` builds the coarse
 grid's Gram matrices live after the lock (with a chunked catch-up of the buffer), so its fit computes
 only the refinement levels. If the `wind_state` bits change, update `WIND_SAMPLING`/`WIND_VALID` in
-`pipeline.py`. `--prime` (`aero_id/prime.py`) adds a log with known zero wind (indoor prober + recovery):
+`pipeline.py`. `--prime` (`aero_id/prime.py`, results in `support/LogAnalysis/aeroIdPrimer.md`) adds a log with known zero wind (indoor prober + recovery):
 `fix` (default) fixes the moment actuation terms from a fit on it alone, `joint` fits its samples (flag `calm`:
 airspeed = ground speed) with the flight's; fixed parameters are `FitConfig.fixed` (solved on the right-hand side
 in `_solve_batch()`). The final fit runs at the falling

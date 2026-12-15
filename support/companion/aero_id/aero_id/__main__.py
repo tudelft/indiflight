@@ -48,7 +48,7 @@ def main(argv=None):
                    help="With --log: only the samples from START to END s after the first one (e.g. a log without fc_phase)")
     g.add_argument("--follow", action="store_true", help="--csv is a growing file: keep reading (like tail -f)")
     g.add_argument("--idle-timeout", type=float, default=None, help="With --follow: stop after this many seconds without rows")
-    g.add_argument("--post-pause", type=float, default=2., help="--csv: after this many seconds without rows the log "
+    g.add_argument("--post-pause", type=float, default=5., help="--csv: after this many seconds without rows the log "
                    "has ended (disarm): fit on everything incl. after the final fit ('post', never uplinked). 0: off")
     g.add_argument("--params", metavar="CSV", help="Streaming (--csv): the header values of the streamed log, written by bbstream_cli -H "
                      "(acc_1G etc.). Waited for up to 30 s if it does not exist yet. With --log the log's own header is used")
@@ -144,6 +144,7 @@ def main(argv=None):
     out = open(args.out, "a") if args.out else None
     done = {"final": False}
     pipe_ref = {}  # the pipeline, for the plots of a fit
+    prime_info = {}  # the primer, in every JSON line (verification that it was read)
 
     uplink = None
     if args.uplink:
@@ -162,7 +163,7 @@ def main(argv=None):
         if uplink is not None and kind in ("final", "end"):  # 'post' (after the final) is only logged
             fit_id = uplink.send(res, final=True)
         line = json.dumps(dict(kind=kind, t=float(t), solve_ms=ms, wall=time.time(), uplink_fit_id=fit_id,
-                               **res.to_dict()))
+                               **res.to_dict(), primer=prime_info or None))
         if out:
             out.write(line + "\n")
             out.flush()
@@ -209,6 +210,8 @@ def main(argv=None):
         if not parts:
             p.error("--prime: no samples in the primer phases " + args.prime_phases)
         prime_lab = np.concatenate([l for l, _ in parts])
+        prime_info.update(files=list(args.prime), mode=args.prime_mode, samples=int(len(prime_lab)),
+                          per_phase={PHASES[k]: int(np.sum(prime_lab == k)) for k in np.unique(prime_lab)})
         prime_sig = {k: np.concatenate([s[k] for _, s in parts]) for k in parts[0][1]}
         if args.prime_mode == "joint":  # the primer's samples are always fitted
             cfg.phases = set(cfg.phases) | {PHASES[k] for k in np.unique(prime_lab)}
@@ -222,7 +225,21 @@ def main(argv=None):
             cfg.fixed = Prime.moment_actuation(pres)
             logger(f"\n[primer] fit on the primer alone (no wind), its {len(cfg.fixed)} moment actuation terms are "
                    f"fixed in the flight's fit:\n{pres.summary()}")
-            Prime.check_prime(pres, log=logger)
+            ok = Prime.check_prime(pres, log=logger)
+            th = dict(zip(pres.act_names, pres.theta_act))
+            prime_info.update(fixed=len(cfg.fixed), key_terms_ok=bool(ok), d0=pres.d0,
+                              key_terms={k: float(th[k]) for k in Prime.KEY_TERMS})
+        # a 'primer' line at once, before the flight: on the companion, check it in the --out file before takeoff
+        line = json.dumps(dict(kind="primer", wall=time.time(), primer=prime_info,
+                               fit=pres.to_dict() if args.prime_mode == "fix" else None))
+        if out:
+            out.write(line + "\n")
+            out.flush()
+        else:
+            print(line, flush=True)
+        logger(f"primer: {prime_info['samples']} samples from {len(args.prime)} file(s), mode {args.prime_mode}"
+               + (f", {prime_info['fixed']} terms fixed" if args.prime_mode == "fix" else "")
+               + f" (line 'kind': 'primer' in {args.out or 'stdout'})")
 
     #%% understand header and units
     t0 = time.perf_counter()

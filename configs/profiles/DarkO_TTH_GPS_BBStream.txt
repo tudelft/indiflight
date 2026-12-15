@@ -125,7 +125,7 @@ set blackbox_disable_learner = OFF
 set blackbox_high_resolution = ON
 set blackbox_device = SERIAL
 set blackbox_serial_packets = ON
-set ext_model_mode = 0           # companion model on the blackbox RX: 0 off, 1 shadow (ack only), 2 apply. 0 = behaviour of tag valkenburg-2026-12-04
+set ext_model_mode = 1           # companion model on the blackbox RX: 0 off, 1 shadow (ack only), 2 apply. 0 = behaviour of tag valkenburg-2026-12-04
 set ext_model_switch_df = 1      # with an applied model: position control switches to the DF mapping (whatever position_attitude_mapping says)
 set ext_model_waypoints = 1      # a newly applied model starts the aero waypoint plan (35 m altitude, pos_ctl.c positionWaypointsAero)
 set ext_model_use_phi = 1        # DF takes the aero model Phi from the companion; 0: position_df_phi of the profile (0 = no aero term)
@@ -456,7 +456,7 @@ set position_max_downwards_accel = 600
 set position_max_tilt = 45
 set position_yaw_p = 20   # note: posRuntime.yaw_p is not used by the controller (2026-12-04)
 set position_use_thrust_attenuation = 1
-set position_attitude_mapping = DF    # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model. DF as in tag valkenburg-2026-10-30 (tagWaypointRepro.md)
+set position_attitude_mapping = NDI   # NDI: multirotor, INDI: incremental (untested), DF: Tal 2022 tailsitter model. NDI until the companion's model is applied (ext_model_switch_df then flies DF): with DF and position_df_phi = 4429 (3 x the fitted lift) the SIL craft fell from 5 m to the ground on the fast 12 m legs (support/LogAnalysis/aeroIdPrimer.md); flight 2 of 2026-12-03 flew them with NDI
 set position_df_phi = 4429,0,0,0,0,0,0,0,664   # DF aero model per mass, 1/m * 1e4, 3x3 row major. The model of tag valkenburg-2026-10-30 (Cxu 0.31 / 0.7 kg; [8] Czw is ignored). 0 (no model) loses about a third of the speed in the SIL
 set position_df_k = 2019,2019,0,0,0,0,0,0   # DF thrust per omega^2 per mass, (m/s^2)/(rad/s)^2 * 1e9, per actuator. The learner sets it in the learned profile
 set position_df_max_horizontal_speed = 3500   # limits while DF is the active mapping (also the in-flight switch to DF with ext_model); found in the SIL, tagWaypointRepro.md

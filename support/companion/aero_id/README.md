@@ -123,7 +123,13 @@ python -m aero_id --log LOG00001.BFL --plots show             # the same in inte
   - the wind speed and direction, and where they came from;
   - R² per output, the cost over the grid, and the sample counts per phase.
 
-  The summary on stderr prints the lift terms Cxu (Phi 0,0) and Czu (Phi 2,0) first.
+  The summary on stderr prints the lift terms Cxu (Phi 0,0) and Czu (Phi 2,0) first. With `--prime`, the
+  first line is `"kind": "primer"` (files, samples, fixed terms, `key_terms_ok`), written at startup before the
+  stream is read, so it can be checked before takeoff; every fit line carries the same `primer` record.
+- **Bench test of the uplink.** `python3 -m aero_id.uplink /dev/serial0 fits.jsonl --seconds 10` sends the last
+  final fit of a `--out` file. The FC takes it disarmed too and keeps it until the next disarm; arm (props off)
+  while `live.sh` records, then `ext_model_id`/`ext_model_status` in the log show the ack. The outdoor sequence
+  and its checks: `support/LogAnalysis/aeroIdPrimer.md`.
 - **When it fits.**
   - The final fit runs at the falling edge of WAYPOINT_MODE (the `fc_phase` flag): the plan is finished, so the firmware switched the mode off and holds the last waypoint in position mode (`updateWaypointMode()`), or the pilot switched it off earlier (position mode arrests the motion). The pilot then turns the switch off; the mode stays off until the switch is cycled.
   - After the final fit (the one that is uplinked) the samples keep going in, e.g. the aero waypoint plan that an applied model starts on the FC. When the log ends (a disarmed row, no rows for `--post-pause` seconds, which is what bbstream_cli does at disarm, the end of the stream, or a new log), one more fit on everything is written as `"kind": "post"`. It is never uplinked.

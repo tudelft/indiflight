@@ -227,3 +227,39 @@ class Uplink:
         self._stop = True
         self._wake.set()
         self._thread.join(timeout=1.)
+
+
+def main(argv=None):
+    """Bench test of the return path: send the last final fit of a fits.jsonl to the FC.
+
+    python3 -m aero_id.uplink /dev/serial0 fits.jsonl [--seconds 10]
+
+    The FC takes it disarmed too and keeps it until the next disarm (ext_model.c), so: props off, arm, run this
+    while live.sh records; then ext_model_id / ext_model_status in the recorded log show the ack (status 3 =
+    applied with ext_model_mode = 2, 2 = valid with mode 1, 16..18 = rejected). It is resent every 0.5 s
+    (no ack is read here) until --seconds have passed.
+    """
+    import argparse
+    import json
+    p = argparse.ArgumentParser(description=main.__doc__.split("\n")[0])
+    p.add_argument("tty")
+    p.add_argument("fits", help="--out file of aero_id; its last 'final' (or 'end') line is sent")
+    p.add_argument("--seconds", type=float, default=10.)
+    args = p.parse_args(argv)
+    recs = [json.loads(line) for line in open(args.fits) if line.strip()]
+    recs = [r for r in recs if r.get("kind") in ("final", "end")]
+    if not recs:
+        p.error(f"no final fit in {args.fits}")
+    up = Uplink(Uplink.open_tty(args.tty), give_up_s=args.seconds)
+    fit_id = up.send(result_from_json(recs[-1]), final=True)
+    if fit_id is None:
+        return 1
+    time.sleep(args.seconds)
+    up.close()
+    print(f"fit {fit_id} sent {up.history[-1][1] if up.history else ''}; check ext_model_id/ext_model_status in the log")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())
