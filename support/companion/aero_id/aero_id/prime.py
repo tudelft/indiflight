@@ -13,6 +13,17 @@ A primer puts such samples, with their airspeed = ground speed, into the fit:
   not in the flight's fit: in the SIL their high body rates (throw recovery) pulled phi from 0.32 to 0.19 and
   the wind by 5 %.
 
+Which samples (`--prime-phases`, default auto): the learner query's probing and recovery if the primer has
+them, else all its flight samples (a hover flown by hand with stick excitation is all 'launch'; ground
+contact is left out as in the flight, `--min-height`).
+
+Moment R^2 of the flight's fit with the fixed terms can be low or negative for two reasons: the primer does
+not fit the flight, or gusts dominate (the controller cancels them, the angular acceleration stays small, and
+the model's control moments end up against the gusts in the residual; a fit on the flight alone shrinks the
+control terms instead). DarkO 2, 2026-12-03 flight 2 with a hand flown indoor hover (2026-12-14): roll arm
+0.05-0.07 m from the flight alone against 0.12-0.14 m from the primer and 0.106 m in the INDI profile;
+elevon terms 5-10 x smaller. Not settled which.
+
 A primer is a .BFL (needs indiflight_log_tools, every log of the file) or the .npz that `--prime-save` wrote
 from one (numpy only, for the companion).
 """
@@ -38,7 +49,7 @@ def load_prime(path, phases, make_pipeline, default_units, units_from_header, lo
         return labels, sig
     from .source import BflSource, count_logs
     names = make_pipeline(_Capture(), default_units, PhaseTracker(min_height=min_height)).names
-    keep = [PHASES.index(p) for p in phases]
+    keep = list(range(len(PHASES))) if phases is None else [PHASES.index(p) for p in phases]
     labs, sigs = [], []
     for i in range(1, max(count_logs(path), 1) + 1):
         src = BflSource(path, names, batch=batch, log_id=i)
@@ -54,10 +65,14 @@ def load_prime(path, phases, make_pipeline, default_units, units_from_header, lo
         sigs.append({k: v[sel] for k, v in sig.items()})
     labels = np.concatenate(labs) if labs else np.zeros(0, np.int8)
     sig = {k: np.concatenate([s[k] for s in sigs]) for k in sigs[0]} if sigs else {}
+    if phases is None:  # auto: the prober and its recovery if there are any, else every flight sample
+        probe = np.isin(labels, [PHASES.index("probing"), PHASES.index("recovery")])
+        if probe.any():
+            labels, sig = labels[probe], {k: v[probe] for k, v in sig.items()}
     if len(labels):
         sig["calm"] = np.ones(len(labels))
     counts = ", ".join(f"{PHASES[p]} {int(np.sum(labels == p))}" for p in np.unique(labels))
-    log(f"primer {path}: {len(labels)} samples ({counts or 'none in ' + ','.join(phases)})")
+    log(f"primer {path}: {len(labels)} samples ({counts or 'none in ' + ','.join(phases or ['any phase'])})")
     return labels, sig
 
 
@@ -106,6 +121,26 @@ def fit_prime(cfg, labels, sig, refine=2):
     est = Estimator(c, mode="fixed", wind=(0., 0.), refine=refine, log=lambda *a: None)
     est.add(np.asarray(labels).astype(int), {k: np.asarray(v, float) for k, v in sig.items()})
     return est.solve()
+
+
+# the control terms of the moments: if these are poorly determined, the primer has too little excitation
+KEY_TERMS = ("Mx_w2_0", "Mx_w2_1", "My_w2d_0", "My_w2d_1", "Mz_w2d_0", "Mz_w2d_1")
+KEY_MAX_REL_STD = 0.03
+
+
+def check_prime(res, log=print):
+    """Logs the key control terms of a primer fit with their relative std; False if any is above
+    KEY_MAX_REL_STD (in the SIL: 0.2-0.7 % with a throw and the prober, 3-38 % for a calm hover, whose fixed
+    terms then gave negative moment R^2 in the flight)."""
+    th = dict(zip(res.act_names, res.theta_act))
+    sd = dict(zip(res.act_names, res.theta_act_std))
+    rel = {k: sd[k] / abs(th[k]) if th[k] else np.inf for k in KEY_TERMS}
+    log("  key control terms: " + ", ".join(f"{k} {th[k]:+.3e} ({100 * rel[k]:.1f} %)" for k in KEY_TERMS))
+    bad = [k for k in KEY_TERMS if not rel[k] <= KEY_MAX_REL_STD]
+    if bad:
+        log(f"WARNING: the primer determines {', '.join(bad)} poorly (std above {100 * KEY_MAX_REL_STD:.0f} %): "
+            "too little excitation? With --prime-mode fix its errors go straight into the flight's moment fit")
+    return not bad
 
 
 def moment_actuation(res):

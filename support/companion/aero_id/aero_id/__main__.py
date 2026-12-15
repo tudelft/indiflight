@@ -24,6 +24,8 @@ import resource
 import sys
 import time
 
+import numpy as np
+
 from . import units as Units
 from .model import FitConfig, parse_grid
 from .phases import PHASES, PhaseTracker, parse_phase_list
@@ -93,7 +95,8 @@ def main(argv=None):
     g = p.add_argument_group("primer: samples with known zero wind from another flight (prober + recovery indoors)")
     g.add_argument("--prime", metavar="FILE", action="append", default=[],
                    help="A .BFL (all its logs; needs indiflight_log_tools) or a .npz from --prime-save; repeatable")
-    g.add_argument("--prime-phases", default="probing,recovery", help="Phases of the primer that are used")
+    g.add_argument("--prime-phases", default="auto", help="Phases of the primer that are used; auto: probing and "
+                   "recovery if it has them, else all its flight samples (a hover flown by hand is all 'launch')")
     g.add_argument("--prime-mode", choices=Prime.PRIME_MODES, default="fix",
                    help="fix: the moment actuation terms (and so d0) from a fit on the primer alone, fixed in the "
                         "flight's fit (which has only the flight's samples); joint: the primer samples go into the "
@@ -130,9 +133,7 @@ def main(argv=None):
         cfg = FitConfig(phases=parse_phase_list(args.phases), wind_speeds=parse_grid(args.wind_speeds),
                         phi_grid=parse_grid(args.phi_grid), d0=d0, imu_offset=not args.no_imu_offset,
                         elevon_freestream=not args.no_elevon_freestream, mass=args.mass, inertia=tuple(args.inertia))
-        prime_phases = parse_phase_list(args.prime_phases) if args.prime else set()
-        if prime_phases and args.prime_mode == "joint":
-            cfg.phases = set(cfg.phases) | set(prime_phases)  # the primer's samples are always fitted
+        prime_phases = None if args.prime_phases == "auto" else parse_phase_list(args.prime_phases)
     except ValueError as e:
         p.error(str(e))
 
@@ -153,6 +154,10 @@ def main(argv=None):
 
     def on_result(kind, t, res, ms):
         logger(f"\n[{kind}] t = {t:.2f} s, solved in {ms:.1f} ms\n{res.summary()}")
+        if cfg.fixed and np.nanmin(res.r2[3:]) < 0.:
+            logger("NOTE: a moment R^2 is negative with the primer's fixed terms. Either the primer does not fit "
+                   "this flight, or gusts dominate: the controller cancels them, the angular acceleration stays "
+                   "small while the model's control moments are large. Compare the plots (--plots) of both")
         fit_id = None
         if uplink is not None and kind in ("final", "end"):  # 'post' (after the final) is only logged
             fit_id = uplink.send(res, final=True)
@@ -190,22 +195,23 @@ def main(argv=None):
     #%% primer
     prime_lab = prime_sig = None
     if args.prime:
-        import numpy as np
         mk = lambda est, units, tr: Pipeline(est, units, filter_hz=args.filter_hz, warmup_s=args.warmup, tracker=tr,
                                              on_result=lambda *a: None, uplink=None, log=lambda *a: None)
         parts = []
         for path in args.prime:
             try:
-                parts.append(Prime.load_prime(path, sorted(prime_phases, key=PHASES.index), mk, Units.Units(),
+                parts.append(Prime.load_prime(path, None if prime_phases is None else sorted(prime_phases, key=PHASES.index), mk, Units.Units(),
                                               lambda prm: Units.Units.from_header(prm, **fallback), log=logger,
                                               batch=args.batch, min_height=args.min_height))
             except (OSError, ValueError, ImportError) as e:
                 p.error(f"--prime {path}: {e}")
         parts = [(l, s) for l, s in parts if len(l)]
         if not parts:
-            p.error("--prime: no samples in the primer phases " + ",".join(sorted(prime_phases)))
+            p.error("--prime: no samples in the primer phases " + args.prime_phases)
         prime_lab = np.concatenate([l for l, _ in parts])
         prime_sig = {k: np.concatenate([s[k] for _, s in parts]) for k in parts[0][1]}
+        if args.prime_mode == "joint":  # the primer's samples are always fitted
+            cfg.phases = set(cfg.phases) | {PHASES[k] for k in np.unique(prime_lab)}
         if args.prime_save:
             Prime.save_prime(args.prime_save, prime_lab, prime_sig)
             logger(f"primer saved to {args.prime_save}")
@@ -216,6 +222,7 @@ def main(argv=None):
             cfg.fixed = Prime.moment_actuation(pres)
             logger(f"\n[primer] fit on the primer alone (no wind), its {len(cfg.fixed)} moment actuation terms are "
                    f"fixed in the flight's fit:\n{pres.summary()}")
+            Prime.check_prime(pres, log=logger)
 
     #%% understand header and units
     t0 = time.perf_counter()

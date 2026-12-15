@@ -1,9 +1,14 @@
 """Causal 2nd order Butterworth low-pass and backward-difference derivative, sample by sample.
 
-Same as indiflight_log_tools.signal_tools.Signal.filter('lowpass', 2, fc) followed by .dot():
-the filter state starts at steady state for the first sample (sosfilt_zi), the derivative is
-the difference of consecutive filtered samples over their time step (the second derivative is
+As indiflight_log_tools.signal_tools.Signal.filter('lowpass', 2, fc) followed by .dot(), except for the
+time step: the filter state starts at steady state for the first sample (sosfilt_zi), the derivative is
+the difference of consecutive filtered samples over the nominal time step 1/fs (the second derivative is
 the same difference of the first). Each channel has its own cutoff.
+
+Nominal, not the logged time step: the filter coefficients are for fs and treat the samples as evenly
+spaced, but the blackbox rows are not (DarkO 2, 2026-12-03: median 4.48 ms, 3 % of the steps about 1.2 ms).
+Dividing by such a short step made one-sample spikes of 4x in the rates and up to 16x in the servo
+acceleration, in the regressors and in the target (I Odot) alike.
 
 Optionally, channels first go through the firmware's PT2 (common/filter.c, pt2FilterGain): the
 accelerometer is logged as accSmooth, already PT2-filtered onboard at acc_lpf_hz, so the other
@@ -72,8 +77,8 @@ class FilterBank:
                 ydk = 0. * xk
                 yddot[k] = 0.
             else:
-                ydk = (yk - yp) / (t[k] - tp)
-                yddot[k] = (ydk - ydp) / (t[k] - tp)
+                ydk = (yk - yp) * self.fs
+                yddot[k] = (ydk - ydp) * self.fs
             ydot[k] = ydk
             yp, tp, ydp = yk, t[k], ydk
         self.z1, self.z2, self.p1, self.p2 = z1, z2, p1, p2
