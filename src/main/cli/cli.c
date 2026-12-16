@@ -4992,11 +4992,15 @@ static void cliFaultPrintCause(const faultRecord_t *rec)
     }
 }
 
+static void cliFaultPrint(void);
+
 static void cliFault(const char *cmdName, char *cmdline)
 {
     if (strncasecmp(cmdline, "clear", 5) == 0) {
+        // the record is printed before it is cleared, so a clear never loses it unseen
+        cliFaultPrint();
         memset(faultLogMutable(), 0, sizeof(faultRecord_t));
-        cliPrintLine("fault record cleared, 'save' to store");
+        cliPrintLine("# fault record cleared: 'save' stores it and reboots. Arming stays blocked until then.");
         return;
     }
     if (strncasecmp(cmdline, "test", 4) == 0) {
@@ -5018,6 +5022,11 @@ static void cliFault(const char *cmdName, char *cmdline)
         return;
     }
 
+    cliFaultPrint();
+}
+
+static void cliFaultPrint(void)
+{
     const uint32_t rsr = faultRecorderResetCause();
     cliPrintf("# reset cause of this boot 0x%08x", rsr);
 #if defined(STM32H7)
@@ -5036,7 +5045,10 @@ static void cliFault(const char *cmdName, char *cmdline)
     cliPrintLinef("%s", faultRecorderBootAfterFault() ? ", reset by the fault handler" : "");
 
     const faultRecord_t *rec = faultLog();
-    if (rec->seq == 0) {
+    if (faultRecorderBlocksArming()) {
+        cliPrintLine("# ARMING BLOCKED: a fault record was stored at boot. Clear it with 'fault clear' and 'save' (or a full chip erase)");
+    }
+    if (rec->seq == 0 && rec->magic == 0) {
         cliPrintLine("# no fault recorded");
         return;
     }

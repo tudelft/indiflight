@@ -3577,7 +3577,7 @@ static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t cmdMSP, 
             }
             if (command) {
                 mspArmingDisableByDescriptor(srcDesc);
-                //setArmingDisabled(ARMING_DISABLED_MSP); // @tblaha highway too the dangerzone.. TODO
+                // upstream sets ARMING_DISABLED_MSP here; indiflight doesn't, and that bit is now ARMING_DISABLED_FAULT_RECORD
                 if (ARMING_FLAG(ARMED)) {
                     disarm(DISARM_REASON_ARMING_DISABLED);
                 }
@@ -3587,7 +3587,6 @@ static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t cmdMSP, 
             } else {
                 mspArmingEnableByDescriptor(srcDesc);
                 if (mspIsMspArmingEnabled()) {
-                    unsetArmingDisabled(ARMING_DISABLED_MSP);
 #ifdef USE_RUNAWAY_TAKEOFF
                     runawayTakeoffTemporaryDisable(disableRunawayTakeoff);
 #endif

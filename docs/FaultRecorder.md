@@ -29,9 +29,29 @@ freezes, so the record can only be read with a debugger.
 5. At the next boot the record is copied into the config flash. LED0 and LED1 then flash
    alternately and fast for 1 s.
 
-The reboot can't re-arm the craft. With the ARM switch still on at boot, arming stays
-blocked (`ARM_SWITCH`) until the switch has been switched off. This is the same as after a
-power cycle in the air. The throw-to-arm sequence obeys the same flag.
+## Arming is blocked until the record is cleared
+
+As long as a fault record is stored, the FC refuses to arm, on every boot, whatever the
+switches do. The throw-to-arm sequence doesn't start either. The arming disable flag is
+`FAULT` in the CLI (`status`) and on the OSD. The configurator still shows it under its old
+upstream name `MSP` (bit 16, which indiflight never set).
+
+Only two things clear the record:
+
+- `fault clear` in the CLI, then `save`. `fault clear` prints the whole record first. The
+  block ends only with `save`, which reboots. `exit` without `save` keeps it.
+- A full chip erase (`make ... jlink_erase_and_flash`, or "full chip erase" in the
+  configurator).
+
+Everything else keeps it:
+- a power cycle;
+- flashing firmware without the chip erase (the config sector isn't part of the hex);
+- `defaults`, `defaults nosave`, or the configurator's "reset settings";
+- the full config reset at boot after flashing firmware with another config version or PG
+  layout.
+
+Flashing firmware older than the fault recorder ignores the record, and its first `save`
+deletes it.
 
 If a second fault follows within 10 s of a fault reset, the board does not reset again. It
 records the fault and then blinks all LEDs together; the record shows "froze". This prevents
@@ -49,7 +69,8 @@ fault test 2      # jump without the Thumb bit: UsageFault, INVSTATE
 fault test 3      # interrupt without a handler (WWDG): "unhandled IRQ", IRQ 0
 ```
 
-The FC resets. Reconnect and type `fault`. `test` is refused while armed.
+The FC resets. Reconnect and type `fault`. `test` is refused while armed. Every test leaves
+a record, so arming stays blocked until `fault clear` and `save`.
 
 ## After a crash: reading the record
 
@@ -57,13 +78,9 @@ The FC resets. Reconnect and type `fault`. `test` is refused while armed.
 motors stopped; the LEDs flash at boot). After that, a power cycle is fine: the record is
 in flash. The record is lost only if power is lost within that first second.
 
-**Don't**:
-- flash firmware with a full chip erase (`make ... jlink_erase_and_flash`, or "full chip
-  erase" in the configurator);
-- run `defaults`, or `fault clear` + `save`;
-
-before you have read the record. A normal flash without a chip erase that keeps the config
-also keeps the record, but the ELF must then still be the old one (see 4).
+**Don't** flash firmware with a full chip erase (`make ... jlink_erase_and_flash`, or
+"full chip erase" in the configurator) before you have read the record. A normal flash
+without a chip erase keeps the record, but the ELF must then still be the old one (see 4).
 
 1. Connect USB, open the CLI (configurator CLI tab or a serial terminal) and type:
 
@@ -119,7 +136,8 @@ also keeps the record, but the ELF must then still be the old one (see 4).
    (For `lr` and stack words, subtract 1 to drop the Thumb bit, and 2 more to land on the
    call instruction.)
 
-5. Keep the record, then clear it: `fault clear`, then `save`.
+5. Keep the record, then clear it: `fault clear` (prints it once more), then `save`.
+   Only then can the FC arm again.
 
 ## Reading the fields
 

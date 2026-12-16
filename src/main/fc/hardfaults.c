@@ -64,6 +64,10 @@
 
 PG_REGISTER(faultRecord_t, faultLog, PG_FAULT_LOG, 0);
 
+// A changed layout needs a PG version bump, and a new PG version drops the stored record at the next
+// flash, which unblocks arming without 'fault clear'. Change it only together with carrying the block over.
+_Static_assert(sizeof(faultRecord_t) == 440, "faultRecord_t changed: see the comment above");
+
 #if defined(MOCKUP) || defined(SIMULATOR_BUILD)
 
 // no fault handlers on the host
@@ -71,6 +75,7 @@ void faultRecorderInit(void) {}
 bool faultRecorderSaveToConfig(void) { return false; }
 void faultRecorderIndicate(void) {}
 bool faultRecorderBootAfterFault(void) { return false; }
+bool faultRecorderBlocksArming(void) { return false; }
 uint32_t faultRecorderResetCause(void) { return 0; }
 const char *faultVectorName(uint32_t vector) { UNUSED(vector); return "none"; }
 void faultRecorderTest(int type) { UNUSED(type); }
@@ -98,6 +103,7 @@ uint32_t faultCalleeSaved[8] __attribute__((used)); // r4..r11
 static volatile uint32_t faultInHandler;
 static bool bootAfterFault;
 static bool savedThisBoot;
+static bool armingBlocked;
 static uint32_t resetCause;
 
 static uint32_t faultChecksum(const faultRecord_t *rec)
@@ -391,17 +397,21 @@ void faultRecorderInit(void)
 bool faultRecorderSaveToConfig(void)
 {
     faultRecord_t *rec = &faultNoinit.record;
-    if (!faultRecordValid(rec)) {
-        return false;
+    if (faultRecordValid(rec)) {
+        if (memcmp(rec, faultLog(), sizeof(*rec)) != 0) {
+            memcpy(faultLogMutable(), rec, sizeof(*rec));
+            writeUnmodifiedConfigToEEPROM();
+            savedThisBoot = true;
+        }
+        // now in the config: forget the RAM copy, so a later reset doesn't bring back a cleared record
+        rec->magic = 0;
+        faultCleanCache();
     }
-    if (memcmp(rec, faultLog(), sizeof(*rec)) != 0) {
-        memcpy(faultLogMutable(), rec, sizeof(*rec));
-        writeUnmodifiedConfigToEEPROM();
-        savedThisBoot = true;
-    }
-    // now in the config: forget the RAM copy, so a later reset doesn't bring back a cleared record
-    rec->magic = 0;
-    faultCleanCache();
+
+    // Anything but an all-zero record in the config (also one with a bad checksum) blocks arming for this
+    // whole boot. 'fault clear' only zeroes the config in RAM: the block ends with 'save' (which reboots).
+    armingBlocked = faultLog()->magic != 0 || faultLog()->seq != 0;
+
     return savedThisBoot;
 }
 
@@ -425,6 +435,11 @@ void faultRecorderIndicate(void)
 bool faultRecorderBootAfterFault(void)
 {
     return bootAfterFault;
+}
+
+bool faultRecorderBlocksArming(void)
+{
+    return armingBlocked;
 }
 
 uint32_t faultRecorderResetCause(void)

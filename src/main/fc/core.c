@@ -53,6 +53,7 @@
 #include "drivers/transponder_ir.h"
 
 #include "fc/controlrate_profile.h"
+#include "fc/hardfaults.h"
 #include "fc/rc.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_controls.h"
@@ -287,6 +288,12 @@ void updateArmingStatus(void)
     if (ARMING_FLAG(ARMED)) {
         LED0_ON;
     } else {
+        // A firmware fault recorded before this boot blocks arming until the record is cleared with the CLI
+        // ('fault clear', 'save') or by a full chip erase. Nothing unsets this flag (the throw keeps it too).
+        if (faultRecorderBlocksArming()) {
+            setArmingDisabled(ARMING_DISABLED_FAULT_RECORD);
+        }
+
         // Check if the power on arming grace time has elapsed
         if ((getArmingDisableFlags() & ARMING_DISABLED_BOOT_GRACE_TIME) && (millis() >= systemConfig()->powerOnArmingGraceTime * 1000)
 #ifdef USE_DSHOT
@@ -574,6 +581,10 @@ void tryArm(void)
 
     updateArmingStatus();
 
+    if (faultRecorderBlocksArming()) {
+        return; // also sets ARMING_DISABLED_FAULT_RECORD above; this return holds even if something clears the flag
+    }
+
     if (!isArmingDisabled()) {
         if (ARMING_FLAG(ARMED)) {
             return;
@@ -791,7 +802,7 @@ bool areSticksActive(uint8_t stickPercentLimit)
 
 #ifdef USE_RUNAWAY_TAKEOFF
 // allow temporarily disabling runaway takeoff prevention if we are connected
-// to the configurator and the ARMING_DISABLED_MSP flag is cleared.
+// to the configurator and MSP arming is enabled again (MSP_ARMING_DISABLE).
 void runawayTakeoffTemporaryDisable(uint8_t disableFlag)
 {
     runawayTakeoffTemporarilyDisabled = disableFlag;

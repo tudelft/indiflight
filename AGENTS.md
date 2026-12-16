@@ -251,6 +251,11 @@ into `PG_FAULT_LOG` (`faultRecorderSaveToConfig()` in `init.c`); CLI `fault` / `
 decoded with `support/scripts/decodeFault.py`. User steps: `docs/FaultRecorder.md`. Keep the motor stop path
 (`stopMotors()` -> `motorWriteAll()` -> DShot driver) unchanged, and don't use `micros()`-based waits in it:
 `micros()` doesn't advance in a fault handler. If `faultRecord_t` changes, bump the PG version.
+A stored record blocks arming (`faultRecorderBlocksArming()`, latched at boot, `ARMING_DISABLED_FAULT_RECORD`
+on bit 16, upstream's unused `MSP`; checked in `updateArmingStatus()`, `tryArm()` and by the throw through
+`doNotTolerateDuringThrow`). Only `fault clear` (prints the record first) + `save`, or a full chip erase, clear it:
+`resetConfig()` skips `PG_FAULT_LOG`. A new PG version for it would drop stored records and unblock arming, so
+`faultRecord_t`'s size is asserted.
 
 ## Adding or modifying a blackbox log signal
 

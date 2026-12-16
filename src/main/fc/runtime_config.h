@@ -57,7 +57,7 @@ typedef enum {
     ARMING_DISABLED_CLI             = (1 << 13),
     ARMING_DISABLED_CMS_MENU        = (1 << 14),
     ARMING_DISABLED_BST             = (1 << 15),
-    ARMING_DISABLED_MSP             = (1 << 16),
+    ARMING_DISABLED_FAULT_RECORD    = (1 << 16), // was upstream's MSP (never set in indiflight): a recorded firmware fault, see fc/hardfaults.h
     ARMING_DISABLED_PARALYZE        = (1 << 17),
     ARMING_DISABLED_GPS             = (1 << 18),
     ARMING_DISABLED_RESC            = (1 << 19),

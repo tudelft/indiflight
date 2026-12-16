@@ -22,6 +22,11 @@
 // unhandled interrupts) save the CPU state into RAM that survives a reset, stop the motors and
 // reset the MCU. At the next boot the record is copied into the config (PG_FAULT_LOG), so it
 // survives a power cycle. CLI: "fault". See docs/FaultRecorder.md.
+//
+// A stored record blocks arming (ARMING_DISABLED_FAULT_RECORD, "FAULT") until it is cleared: CLI
+// 'fault clear' (prints the record first) and 'save', or a full chip erase. Flashing firmware
+// without the erase keeps it (the config sector isn't in the hex), and resetConfig() keeps it
+// through 'defaults', the configurator's reset and the config reset after a config version change.
 
 #pragma once
 
@@ -79,6 +84,7 @@ void faultRecorderInit(void);          // right after systemInit()
 bool faultRecorderSaveToConfig(void);  // after the config is loaded; true if a new record was saved
 void faultRecorderIndicate(void);      // after ledInit(): blinks if a record was saved at this boot
 bool faultRecorderBootAfterFault(void);
+bool faultRecorderBlocksArming(void);  // a record was in the config at boot: arming stays blocked for this boot
 uint32_t faultRecorderResetCause(void); // RCC reset flags of this boot (H7: RCC->RSR)
 const char *faultVectorName(uint32_t vector);
 void faultRecorderTest(int type);      // 0 MemManage, 1 UsageFault (UNDEFINSTR), 2 UsageFault (INVSTATE), 3 unhandled IRQ (H7)

@@ -77,6 +77,7 @@ armingDisableFlags_e doNotTolerateDuringThrow = (
     | ARMING_DISABLED_BAD_RX_RECOVERY
     | ARMING_DISABLED_BOXFAILSAFE
     | ARMING_DISABLED_PARALYZE
+    | ARMING_DISABLED_FAULT_RECORD // also keeps the throw from clearing it in updateArmingStatus()
 );
 
 float momentumAtLeavingHand = 0.f;

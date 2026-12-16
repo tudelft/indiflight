@@ -167,7 +167,14 @@ uint16_t getCurrentMinthrottle(void)
 
 void resetConfig(void)
 {
-    pgResetAll();
+    // All but the fault record (fc/hardfaults.h): it blocks arming until it is cleared with the CLI ('fault clear')
+    // or a full chip erase, so it is kept through 'defaults', the configurator's reset and the reset at boot after
+    // flashing firmware with another config version or PG layout.
+    PG_FOREACH(reg) {
+        if (pgN(reg) != PG_FAULT_LOG) {
+            pgReset(reg);
+        }
+    }
 
 #if defined(USE_TARGET_CONFIG)
     targetConfiguration();

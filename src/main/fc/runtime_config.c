@@ -50,7 +50,7 @@ const char *armingDisableFlagNames[]= {
     "CLI",
     "CMS",
     "BST",
-    "MSP",
+    "FAULT",
     "PARALYZE",
     "GPS",
     "RESCUE_SW",
