@@ -661,7 +661,13 @@ bool crsfRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
 #if defined(USE_CRSF_V3)
 void crsfRxUpdateBaudrate(uint32_t baudrate)
 {
-    serialSetBaudRate(serialPort, baudrate);
+    // Only reconfigure the UART if the rate changes. The frame-error fallback in crsfDataReceive() calls this from the
+    // UART's RX interrupt, and the reconfiguration re-inits the UART through the HAL, which can wait without end for
+    // TEACK/REACK (HAL_UART_TIMEOUT_VALUE is 9.3 h, and HAL_GetTick() does not advance in that interrupt). Without
+    // crsf_use_negotiated_baud the fallback would re-set the rate already in use.
+    if (serialPort->baudRate != baudrate) {
+        serialSetBaudRate(serialPort, baudrate);
+    }
     persistentObjectWrite(PERSISTENT_OBJECT_SERIALRX_BAUD, baudrate);
 }
 
