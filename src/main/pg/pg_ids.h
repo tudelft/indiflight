@@ -92,6 +92,7 @@
 #define PG_PROBER_CONFIG 66
 #define PG_PITOTMETER_CONFIG 67
 #define PG_EXT_MODEL_CONFIG 68
+#define PG_FAULT_LOG 69
 
 // Driver configuration
 #define PG_DRIVER_PWM_RX_CONFIG 100 // does not exist in betaflight

@@ -100,6 +100,7 @@ bool cliMode = false;
 #include "fc/board_info.h"
 #include "fc/controlrate_profile.h"
 #include "fc/core.h"
+#include "fc/hardfaults.h"
 #include "fc/rc.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_controls.h"
@@ -4948,6 +4949,143 @@ static const char *getMcuTypeById(mcuTypeId_e id)
     }
 }
 
+static void cliFaultPrintCause(const faultRecord_t *rec)
+{
+    static const struct { uint32_t bit; const char *name; } cfsrBits[] = {
+        { 1 << 0,  "IACCVIOL (instruction fetch from a protected/XN address)" },
+        { 1 << 1,  "DACCVIOL (data access to a protected address, e.g. a write through NULL into ITCM)" },
+        { 1 << 3,  "MUNSTKERR" },
+        { 1 << 4,  "MSTKERR (stacking for the exception failed: stack overflow?)" },
+        { 1 << 5,  "MLSPERR" },
+        { 1 << 8,  "IBUSERR (instruction bus error)" },
+        { 1 << 9,  "PRECISERR (data bus error, pc exact)" },
+        { 1 << 10, "IMPRECISERR (data bus error, pc is somewhat later)" },
+        { 1 << 11, "UNSTKERR" },
+        { 1 << 12, "STKERR (stacking for the exception failed: stack overflow?)" },
+        { 1 << 13, "LSPERR" },
+        { 1 << 16, "UNDEFINSTR (undefined instruction: corrupted code or function pointer)" },
+        { 1 << 17, "INVSTATE (branch to an address without the Thumb bit: corrupted function pointer/return address)" },
+        { 1 << 18, "INVPC (bad EXC_RETURN: corrupted stack)" },
+        { 1 << 19, "NOCP (coprocessor/FPU disabled)" },
+        { 1 << 24, "UNALIGNED" },
+        { 1 << 25, "DIVBYZERO" },
+    };
+    for (unsigned i = 0; i < ARRAYLEN(cfsrBits); i++) {
+        if (rec->cfsr & cfsrBits[i].bit) {
+            cliPrintLinef("# cause %s", cfsrBits[i].name);
+        }
+    }
+    if (rec->cfsr & (1 << 7)) {
+        cliPrintLinef("# cause MemManage address 0x%08x", rec->mmfar);
+    }
+    if (rec->cfsr & (1 << 15)) {
+        cliPrintLinef("# cause BusFault address 0x%08x", rec->bfar);
+    }
+    if (rec->hfsr & (1u << 30)) {
+        cliPrintLinef("# cause HardFault FORCED (escalated from one of the above)");
+    }
+    if (rec->hfsr & (1 << 1)) {
+        cliPrintLinef("# cause HardFault VECTTBL (vector table read failed)");
+    }
+    if (rec->vector >= 16) {
+        cliPrintLinef("# cause interrupt %d without a handler (Default_Handler)", (int)rec->vector - 16);
+    }
+}
+
+static void cliFault(const char *cmdName, char *cmdline)
+{
+    if (strncasecmp(cmdline, "clear", 5) == 0) {
+        memset(faultLogMutable(), 0, sizeof(faultRecord_t));
+        cliPrintLine("fault record cleared, 'save' to store");
+        return;
+    }
+    if (strncasecmp(cmdline, "test", 4) == 0) {
+        if (ARMING_FLAG(ARMED)) {
+            cliPrintErrorLinef(cmdName, "NOT WHILE ARMED");
+            return;
+        }
+        const char *arg = nextArg(cmdline);
+        const int type = arg ? atoi(arg) : 0;
+        cliPrintLinef("fault test %d: the FC resets now, reconnect and type 'fault'", type);
+        cliWriterFlushInternal(cliWriter);
+        delay(100);
+        faultRecorderTest(type);
+        cliPrintErrorLinef(cmdName, "NO FAULT (test %d not available on this MCU?)", type);
+        return;
+    }
+    if (!isEmpty(cmdline)) {
+        cliShowParseError(cmdName);
+        return;
+    }
+
+    const uint32_t rsr = faultRecorderResetCause();
+    cliPrintf("# reset cause of this boot 0x%08x", rsr);
+#if defined(STM32H7)
+    // RCC->RSR: power-on/brown-out, reset pin, software (NVIC_SystemReset), watchdogs
+    static const struct { uint32_t bit; const char *name; } rsrBits[] = {
+        { RCC_RSR_PORRSTF, "power-on" }, { RCC_RSR_BORRSTF, "brown-out" }, { RCC_RSR_PINRSTF, "pin" },
+        { RCC_RSR_SFTRSTF, "software" }, { RCC_RSR_IWDG1RSTF, "IWDG (fault handler hung)" },
+        { RCC_RSR_WWDG1RSTF, "WWDG" }, { RCC_RSR_LPWRRSTF, "low-power" },
+    };
+    for (unsigned i = 0; i < ARRAYLEN(rsrBits); i++) {
+        if (rsr & rsrBits[i].bit) {
+            cliPrintf(" %s", rsrBits[i].name);
+        }
+    }
+#endif
+    cliPrintLinef("%s", faultRecorderBootAfterFault() ? ", reset by the fault handler" : "");
+
+    const faultRecord_t *rec = faultLog();
+    if (rec->seq == 0) {
+        cliPrintLine("# no fault recorded");
+        return;
+    }
+
+    cliPrintLinef("# fault %u: %s (vector %u) at uptime %u.%03u s, %s%s%s%s",
+        rec->seq, faultVectorName(rec->vector), rec->vector, rec->uptimeMs / 1000, rec->uptimeMs % 1000,
+        (rec->flags & FAULT_FLAG_ARMED) ? "ARMED" : "disarmed",
+        (rec->flags & FAULT_FLAG_NESTED) ? ", fault in the handler" : "",
+        (rec->flags & FAULT_FLAG_FRAME_INVALID) ? ", frame not readable" : "",
+        (rec->flags & FAULT_FLAG_FROZEN) ? ", froze (second fault right after a fault reset)" : "");
+    cliPrintLinef("# firmware %.7s %.11s %.8s (decode with the ELF of exactly this build)",
+        rec->gitRevision, rec->buildDate, rec->buildTime);
+    const uint32_t isr = rec->xpsr & 0x1ff;
+    if (isr) {
+        cliPrintLinef("# faulting code ran in exception %u (%s%s)", isr, faultVectorName(isr),
+            isr >= 16 ? ", IRQ = exception - 16" : "");
+    } else {
+        cliPrintLine("# faulting code ran in thread mode (main loop / task)");
+    }
+    if (rec->lastTaskId != 0xffff && rec->lastTaskId < TASK_COUNT) {
+        taskInfo_t taskInfo;
+        getTaskInfo(rec->lastTaskId, &taskInfo);
+        cliPrintLinef("# last scheduler task %s (the inner loop isn't a scheduler task)", taskInfo.taskName);
+    }
+    cliFaultPrintCause(rec);
+
+    cliPrintLinef("fault pc 0x%08x lr 0x%08x sp 0x%08x xpsr 0x%08x", rec->pc, rec->lr, rec->sp, rec->xpsr);
+    for (int i = 0; i < 13; i += 4) {
+        cliPrintf("fault");
+        for (int j = i; j < i + 4 && j < 13; j++) {
+            cliPrintf(" r%d 0x%08x", j, rec->r[j]);
+        }
+        cliPrintLinefeed();
+    }
+    cliPrintLinef("fault cfsr 0x%08x hfsr 0x%08x dfsr 0x%08x afsr 0x%08x abfsr 0x%08x",
+        rec->cfsr, rec->hfsr, rec->dfsr, rec->afsr, rec->abfsr);
+    cliPrintLinef("fault mmfar 0x%08x bfar 0x%08x exc_return 0x%08x msp 0x%08x psp 0x%08x",
+        rec->mmfar, rec->bfar, rec->excReturn, rec->msp, rec->psp);
+    cliPrintLinef("fault arming 0x%08x modes 0x%08x state 0x%08x flags 0x%08x cycles %u",
+        rec->armingFlags, rec->flightModeFlags, rec->stateFlags, rec->flags, rec->cycles);
+    for (unsigned i = 0; i < rec->stackWords; i += 8) {
+        cliPrintf("fault stack 0x%08x:", rec->sp + 4 * i);
+        for (unsigned j = i; j < i + 8 && j < rec->stackWords; j++) {
+            cliPrintf(" %08x", rec->stack[j]);
+        }
+        cliPrintLinefeed();
+    }
+}
+
 static void cliStatus(const char *cmdName, char *cmdline)
 {
     UNUSED(cmdName);
@@ -6817,6 +6955,7 @@ const clicmd_t cmdTable[] = {
     CLI_COMMAND_DEF("escprog", "passthrough esc to serial", "<mode [sk/bl/ki/cc]> <index>", cliEscPassthrough),
 #endif
     CLI_COMMAND_DEF("exit", NULL, NULL, cliExit),
+    CLI_COMMAND_DEF("fault", "show the last recorded fault", "[clear | test <0..3>]", cliFault),
     CLI_COMMAND_DEF("feature", "configure features",
         "list\r\n"
         "\t<->[name]", cliFeature),

@@ -370,6 +370,12 @@ FAST_CODE timeDelta_t schedulerGetNextStateTime(void)
     return currentTask->anticipatedExecutionTime >> TASK_EXEC_TIME_SHIFT;
 }
 
+// last task started by schedulerExecuteTask() (for the fault recorder), 0xffff = none yet
+uint16_t schedulerLastTaskId(void)
+{
+    return currentTask ? (uint16_t)(currentTask - tasks) : 0xffff;
+}
+
 FAST_CODE timeUs_t schedulerExecuteTask(task_t *selectedTask, timeUs_t currentTimeUs)
 {
     timeUs_t taskExecutionTimeUs = 0;

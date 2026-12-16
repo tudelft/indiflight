@@ -241,6 +241,17 @@ cd obj/sim_dfswitch/flight2 && python ../../../support/simulation/windSpinTailsi
     --ext-model ../w0_3_0/fits.jsonl --ext-model-after-waypoints 3 --set ext_model_mode=2
 ```
 
+## Fault recorder (hard faults)
+
+`fc/hardfaults.c`: all fault vectors (and `Default_Handler` in the H7 startup files) enter the naked
+`faultHandlerEntry()`, which switches to its own stack and calls `hard_fault_handler_c()`. That records
+pc/lr/registers/CFSR/HFSR/MMFAR/BFAR/stack into `.persistent_data` RAM, starts the IWDG (1 s), calls the
+unchanged `stopMotors()` once and resets (H7 only; elsewhere it freezes). The next boot copies the record
+into `PG_FAULT_LOG` (`faultRecorderSaveToConfig()` in `init.c`); CLI `fault` / `fault clear` / `fault test N`,
+decoded with `support/scripts/decodeFault.py`. User steps: `docs/FaultRecorder.md`. Keep the motor stop path
+(`stopMotors()` -> `motorWriteAll()` -> DShot driver) unchanged, and don't use `micros()`-based waits in it:
+`micros()` doesn't advance in a fault handler. If `faultRecord_t` changes, bump the PG version.
+
 ## Adding or modifying a blackbox log signal
 
 Logged signals (per-loop fields, as opposed to header values) are defined only in

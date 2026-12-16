@@ -1,0 +1,150 @@
+# Fault recorder: reading the cause of a firmware crash
+
+If the CPU faults, the firmware saves where it happened. Faults are a write through a NULL
+pointer, a corrupted function pointer, a stack overflow, an undefined instruction, or an
+interrupt without a handler. The record survives the reset and a later power cycle, and the
+CLI command `fault` shows it. A plain hang (an endless loop without a fault) is **not**
+recorded.
+
+Supported on STM32H7 (MTKS-H743). On other MCUs the handler records into normal RAM and
+freezes, so the record can only be read with a debugger.
+
+## What happens in a fault
+
+1. All fault vectors share one entry: HardFault, MemManage, BusFault, UsageFault, NMI, and
+   on H7 every interrupt without a handler. The entry saves the CPU registers and switches
+   to a stack of its own, so a stack overflow still gets recorded.
+2. The record goes to RAM that the startup code doesn't clear. It holds:
+   - the program counter (`pc`) and return address (`lr`),
+   - all registers,
+   - the fault status registers (CFSR, HFSR) and the faulting address (MMFAR, BFAR),
+   - uptime, armed state and flight modes,
+   - the last scheduler task,
+   - 64 words of stack.
+3. The motors are stopped through the unchanged `stopMotors()` path, which sends one disarm
+   DShot frame. All three LEDs come on.
+4. About 50 ms later the MCU resets. If anything in step 3 hangs, the independent watchdog
+   resets the MCU after about 1 s. After the reset the ESC gets no signal and turns itself
+   off, as it would anyway (AM32: 0.5 s).
+5. At the next boot the record is copied into the config flash. LED0 and LED1 then flash
+   alternately and fast for 1 s.
+
+The reboot can't re-arm the craft. With the ARM switch still on at boot, arming stays
+blocked (`ARM_SWITCH`) until the switch has been switched off. This is the same as after a
+power cycle in the air. The throw-to-arm sequence obeys the same flag.
+
+If a second fault follows within 10 s of a fault reset, the board does not reset again. It
+records the fault and then blinks all LEDs together; the record shows "froze". This prevents
+a boot loop. Only that second record is then lost on a power cycle.
+
+## Enabling it
+
+Nothing to configure: every build from this version on has it. To check that it works on
+the bench, with props off:
+
+```
+fault test 0      # write into ITCM: MemManage, DACCVIOL
+fault test 1      # undefined instruction: UsageFault, UNDEFINSTR
+fault test 2      # jump without the Thumb bit: UsageFault, INVSTATE
+fault test 3      # interrupt without a handler (WWDG): "unhandled IRQ", IRQ 0
+```
+
+The FC resets. Reconnect and type `fault`. `test` is refused while armed.
+
+## After a crash: reading the record
+
+**Power.** Leave the battery in until the FC has rebooted by itself (about 1 s after the
+motors stopped; the LEDs flash at boot). After that, a power cycle is fine: the record is
+in flash. The record is lost only if power is lost within that first second.
+
+**Don't**:
+- flash firmware with a full chip erase (`make ... jlink_erase_and_flash`, or "full chip
+  erase" in the configurator);
+- run `defaults`, or `fault clear` + `save`;
+
+before you have read the record. A normal flash without a chip erase that keeps the config
+also keeps the record, but the ELF must then still be the old one (see 4).
+
+1. Connect USB, open the CLI (configurator CLI tab or a serial terminal) and type:
+
+   ```
+   fault
+   ```
+
+2. Copy the **complete** output into a file, e.g. `fault.txt`. It looks like this:
+
+   ```
+   # reset cause of this boot 0x01000000 software, reset by the fault handler
+   # fault 1: MemManage (vector 4) at uptime 352.812 s, ARMED
+   # firmware f103b5f Dec 15 2026 09:08:42 (decode with the ELF of exactly this build)
+   # faulting code ran in thread mode (main loop / task)
+   # last scheduler task POSITION_CONTROL (the inner loop isn't a scheduler task)
+   # cause DACCVIOL (data access to a protected address, e.g. a write through NULL into ITCM)
+   # cause MemManage address 0x00000010
+   fault pc 0x080715d4 lr 0x08068143 sp 0x2001ff00 xpsr 0x21000000
+   fault r0 0x00000000 r1 ...
+   ...
+   fault stack 0x2001ff00: 00000000 08068143 ...
+   ```
+
+   The `# cause` lines already say what kind of fault it was. For example, address
+   0x00000010 with DACCVIOL is a write through a NULL pointer to a struct member at offset
+   16.
+
+3. Note the `# reset cause`:
+   - `software, reset by the fault handler`: normal.
+   - `IWDG (fault handler hung)`: the handler stopped while stopping the motors; the record
+     is still valid.
+   - `power-on` or `brown-out` without a record: no fault was recorded, so it was a power
+     problem or a hang, not a fault.
+
+4. Translate the addresses into source lines with the ELF of **exactly** the firmware that
+   was flown. The git revision and build time in the `# firmware` line identify it. The ELF
+   is `obj/main/indiflight_STM32H743.elf` of that build; keep a copy of it with every
+   flight. Then:
+
+   ```sh
+   python3 support/scripts/decodeFault.py fault.txt path/to/indiflight_STM32H743.elf
+   ```
+
+   It prints the function and line of `pc` (the faulting instruction) and `lr` (the caller),
+   and of every return address found on the stack: a rough backtrace, innermost first.
+   Some of those may be stale values. The script warns if the ELF doesn't contain the
+   recorded revision and build time. Without the script:
+
+   ```sh
+   arm-none-eabi-addr2line -f -i -C -e indiflight_STM32H743.elf 0x080715d4
+   ```
+
+   (For `lr` and stack words, subtract 1 to drop the Thumb bit, and 2 more to land on the
+   call instruction.)
+
+5. Keep the record, then clear it: `fault clear`, then `save`.
+
+## Reading the fields
+
+| Field | Meaning |
+|---|---|
+| `pc` | Faulting instruction. Exact, except for `IMPRECISERR` (bus fault on a buffered write), where it is a few instructions later. |
+| `lr` | Return address of the faulting function (its caller), unless the function had already overwritten it. |
+| `sp` | Stack pointer of the faulting code. Normal stack: 0x2001e000..0x2001fff8 (DTCM). Lower means a stack overflow. |
+| `xpsr` low 9 bits | 0: main loop/task. Otherwise the exception that was running: >= 16 is interrupt `n - 16` (IRQ number in `stm32h743xx.h`). |
+| `cfsr` | Fault type bits, decoded in the `# cause` lines. |
+| `mmfar`, `bfar` | Faulting data address, valid only if the `# cause` line shows it. |
+| `arming`, `modes` | `armingFlags`, `flightModeFlags` (bits as in `fc/runtime_config.h`). |
+| `flags` | 1 fault inside the handler, 2 stack frame not readable, 4 FPU frame, 8 froze, 16 armed. |
+
+## With a debugger
+
+With `DEBUG_HARDFAULTS` defined, the handler records the fault, stops the motors and stops
+at a `BKPT`, but only when a debugger is attached. It does not reset. The record is in
+`faultNoinit.record`.
+
+Without a reset, a J-Link can also read the record from RAM: attach without a reset and
+read `faultNoinit`.
+
+## Implementation
+
+`src/main/fc/hardfaults.c` (handler, boot save, `PG_FAULT_LOG`), `src/main/cli/cli.c`
+(`fault`), `src/main/fc/init.c` (`faultRecorderInit()`, `faultRecorderSaveToConfig()`,
+`faultRecorderIndicate()`), and `Default_Handler` in `src/main/startup/startup_stm32h7*.s`.

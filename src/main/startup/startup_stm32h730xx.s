@@ -148,8 +148,8 @@ LoopMarkHeapStack:
 */
     .section  .text.Default_Handler,"ax",%progbits
 Default_Handler:
-Infinite_Loop:
-  b  Infinite_Loop
+/* an interrupt without a handler: record it like a fault (fc/hardfaults.c) */
+  b  faultHandlerEntry
   .size  Default_Handler, .-Default_Handler
 /******************************************************************************
 *

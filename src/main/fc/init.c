@@ -91,6 +91,7 @@
 
 #include "fc/board_info.h"
 #include "fc/dispatch.h"
+#include "fc/hardfaults.h"
 #include "fc/init.h"
 #include "fc/rc.h"
 #include "fc/rc_controls.h"
@@ -293,6 +294,9 @@ void init(void)
 
     systemInit();
 
+    // fault handlers: own MemManage/BusFault/UsageFault, reset cause, fault reset detection
+    faultRecorderInit();
+
     // Initialize task data as soon as possible. Has to be done before tasksInit(),
     // and any init code that may try to modify task behaviour before tasksInit().
     tasksInitData();
@@ -438,6 +442,9 @@ void init(void)
 
     systemState |= SYSTEM_STATE_CONFIG_LOADED;
 
+    // a fault record from before the last reset goes into the config, so it survives a power cycle
+    faultRecorderSaveToConfig();
+
 #ifdef USE_DEBUG_PIN
     dbgPinInit();
 #endif
@@ -460,6 +467,7 @@ void init(void)
 #if !defined(USE_FAKE_LED)
     ledInit(statusLedConfig());
 #endif
+    faultRecorderIndicate();
     LED2_ON;
 
 #if !defined(SIMULATOR_BUILD)
