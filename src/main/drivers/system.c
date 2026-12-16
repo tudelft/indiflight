@@ -178,6 +178,18 @@ uint32_t millis(void)
 #if 1
 void delayMicroseconds(uint32_t us)
 {
+    // In a fault handler (NMI, HardFault, MemManage, BusFault, UsageFault: exception numbers 2..6) SysTick can't be
+    // serviced, so micros() repeats the same millisecond and this loop never ends once it starts at the beginning of
+    // that millisecond: delay() hung the fault handlers. Wait on the cycle counter there, which keeps running.
+    // Everywhere else (thread mode and normal interrupts) the code is unchanged.
+    const uint32_t exceptionNumber = SCB->ICSR & SCB_ICSR_VECTACTIVE_Msk;
+    if (exceptionNumber >= 2 && exceptionNumber <= 6) {
+        const uint32_t startCycles = getCycleCounter();
+        const uint32_t cycles = clockMicrosToCycles(us);
+        while (getCycleCounter() - startCycles < cycles);
+        return;
+    }
+
     uint32_t now = micros();
     while (micros() - now < us);
 }
