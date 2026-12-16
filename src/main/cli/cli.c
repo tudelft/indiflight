@@ -4994,27 +4994,67 @@ static void cliFaultPrintCause(const faultRecord_t *rec)
 
 static void cliFaultPrint(void);
 
+static void cliFaultListTests(void)
+{
+    cliPrintLine("# fault test <name>, with the props off. All but nullread reset the FC; then 'fault' shows:");
+    for (int i = 0; i < FAULT_TEST_COUNT; i++) {
+        cliPrintLinef("#   %s: %s", faultTests[i].name, faultTests[i].expect);
+    }
+}
+
+static void cliFaultTest(const char *cmdName, const char *name)
+{
+    int index = -1;
+    for (int i = 0; name && i < FAULT_TEST_COUNT; i++) {
+        if (strcasecmp(name, faultTests[i].name) == 0) {
+            index = i;
+        }
+    }
+    if (index < 0) {
+        if (name) {
+            cliPrintErrorLinef(cmdName, "UNKNOWN TEST %s", name);
+        }
+        cliFaultListTests();
+        return;
+    }
+    if (ARMING_FLAG(ARMED)) {
+        cliPrintErrorLinef(cmdName, "NOT WHILE ARMED");
+        return;
+    }
+
+    const faultTest_t *test = &faultTests[index];
+    if (test->resets) {
+        cliPrintLinef("# fault test %s: the FC resets now. Reconnect and type 'fault', expect: %s", test->name, test->expect);
+    } else {
+        cliPrintLinef("# fault test %s, expect: %s", test->name, test->expect);
+    }
+    cliWriterFlushInternal(cliWriter);
+    delay(100);
+
+    const uint32_t nullReads = faultRecorderNullGuard()->hits;
+    faultRecorderTest(index);
+
+    if (test->resets) {
+        cliPrintErrorLinef(cmdName, "NO FAULT (test %s not available on this MCU?)", test->name);
+    } else if (faultRecorderNullGuard()->hits > nullReads) {
+        cliPrintLine("# caught, no reset:");
+        cliFaultPrint();
+    } else {
+        cliPrintErrorLinef(cmdName, "NOT CAUGHT (NULL-read guard off, see 'fault')");
+    }
+}
+
 static void cliFault(const char *cmdName, char *cmdline)
 {
     if (strncasecmp(cmdline, "clear", 5) == 0) {
         // the record is printed before it is cleared, so a clear never loses it unseen
         cliFaultPrint();
-        memset(faultLogMutable(), 0, sizeof(faultRecord_t));
+        faultRecorderClear();
         cliPrintLine("# fault record cleared: 'save' stores it and reboots. Arming stays blocked until then.");
         return;
     }
     if (strncasecmp(cmdline, "test", 4) == 0) {
-        if (ARMING_FLAG(ARMED)) {
-            cliPrintErrorLinef(cmdName, "NOT WHILE ARMED");
-            return;
-        }
-        const char *arg = nextArg(cmdline);
-        const int type = arg ? atoi(arg) : 0;
-        cliPrintLinef("fault test %d: the FC resets now, reconnect and type 'fault'", type);
-        cliWriterFlushInternal(cliWriter);
-        delay(100);
-        faultRecorderTest(type);
-        cliPrintErrorLinef(cmdName, "NO FAULT (test %d not available on this MCU?)", type);
+        cliFaultTest(cmdName, nextArg(cmdline));
         return;
     }
     if (!isEmpty(cmdline)) {
@@ -5025,40 +5065,21 @@ static void cliFault(const char *cmdName, char *cmdline)
     cliFaultPrint();
 }
 
-static void cliFaultPrint(void)
+static void cliFaultPrintRecord(const faultRecord_t *rec)
 {
-    const uint32_t rsr = faultRecorderResetCause();
-    cliPrintf("# reset cause of this boot 0x%08x", rsr);
-#if defined(STM32H7)
-    // RCC->RSR: power-on/brown-out, reset pin, software (NVIC_SystemReset), watchdogs
-    static const struct { uint32_t bit; const char *name; } rsrBits[] = {
-        { RCC_RSR_PORRSTF, "power-on" }, { RCC_RSR_BORRSTF, "brown-out" }, { RCC_RSR_PINRSTF, "pin" },
-        { RCC_RSR_SFTRSTF, "software" }, { RCC_RSR_IWDG1RSTF, "IWDG (fault handler hung)" },
-        { RCC_RSR_WWDG1RSTF, "WWDG" }, { RCC_RSR_LPWRRSTF, "low-power" },
-    };
-    for (unsigned i = 0; i < ARRAYLEN(rsrBits); i++) {
-        if (rsr & rsrBits[i].bit) {
-            cliPrintf(" %s", rsrBits[i].name);
-        }
+    if (rec->flags & FAULT_FLAG_NULL_READ) {
+        cliPrintLinef("# fault %u: NULL read (watchpoint, vector %u, no reset) at uptime %u.%03u s, %s",
+            rec->seq, rec->vector, rec->uptimeMs / 1000, rec->uptimeMs % 1000,
+            (rec->flags & FAULT_FLAG_ARMED) ? "ARMED" : "disarmed");
+        cliPrintLine("# a read of 0x00000000-0x000000ff (a member of a struct through NULL): pc is up to a few instructions after it");
+    } else {
+        cliPrintLinef("# fault %u: %s (vector %u) at uptime %u.%03u s, %s%s%s%s",
+            rec->seq, faultVectorName(rec->vector), rec->vector, rec->uptimeMs / 1000, rec->uptimeMs % 1000,
+            (rec->flags & FAULT_FLAG_ARMED) ? "ARMED" : "disarmed",
+            (rec->flags & FAULT_FLAG_NESTED) ? ", fault in the handler" : "",
+            (rec->flags & FAULT_FLAG_FRAME_INVALID) ? ", frame not readable" : "",
+            (rec->flags & FAULT_FLAG_FROZEN) ? ", froze (second fault right after a fault reset)" : "");
     }
-#endif
-    cliPrintLinef("%s", faultRecorderBootAfterFault() ? ", reset by the fault handler" : "");
-
-    const faultRecord_t *rec = faultLog();
-    if (faultRecorderBlocksArming()) {
-        cliPrintLine("# ARMING BLOCKED: a fault record was stored at boot. Clear it with 'fault clear' and 'save' (or a full chip erase)");
-    }
-    if (rec->seq == 0 && rec->magic == 0) {
-        cliPrintLine("# no fault recorded");
-        return;
-    }
-
-    cliPrintLinef("# fault %u: %s (vector %u) at uptime %u.%03u s, %s%s%s%s",
-        rec->seq, faultVectorName(rec->vector), rec->vector, rec->uptimeMs / 1000, rec->uptimeMs % 1000,
-        (rec->flags & FAULT_FLAG_ARMED) ? "ARMED" : "disarmed",
-        (rec->flags & FAULT_FLAG_NESTED) ? ", fault in the handler" : "",
-        (rec->flags & FAULT_FLAG_FRAME_INVALID) ? ", frame not readable" : "",
-        (rec->flags & FAULT_FLAG_FROZEN) ? ", froze (second fault right after a fault reset)" : "");
     cliPrintLinef("# firmware %.7s %.11s %.8s (decode with the ELF of exactly this build)",
         rec->gitRevision, rec->buildDate, rec->buildTime);
     const uint32_t isr = rec->xpsr & 0x1ff;
@@ -5096,6 +5117,64 @@ static void cliFaultPrint(void)
         }
         cliPrintLinefeed();
     }
+}
+
+static void cliFaultPrint(void)
+{
+    const uint32_t rsr = faultRecorderResetCause();
+    cliPrintf("# reset cause of this boot 0x%08x", rsr);
+#if defined(STM32H7)
+    // RCC->RSR: power-on/brown-out, reset pin, software (NVIC_SystemReset), watchdogs
+    static const struct { uint32_t bit; const char *name; } rsrBits[] = {
+        { RCC_RSR_PORRSTF, "power-on" }, { RCC_RSR_BORRSTF, "brown-out" }, { RCC_RSR_PINRSTF, "pin" },
+        { RCC_RSR_SFTRSTF, "software" }, { RCC_RSR_IWDG1RSTF, "IWDG (fault handler hung)" },
+        { RCC_RSR_WWDG1RSTF, "WWDG" }, { RCC_RSR_LPWRRSTF, "low-power" },
+    };
+    for (unsigned i = 0; i < ARRAYLEN(rsrBits); i++) {
+        if (rsr & rsrBits[i].bit) {
+            cliPrintf(" %s", rsrBits[i].name);
+        }
+    }
+#endif
+    cliPrintLinef("%s", faultRecorderBootAfterFault() ? ", reset by the fault handler" : "");
+
+    const faultNullGuard_t *guard = faultRecorderNullGuard();
+    switch (guard->state) {
+    case FAULT_NULL_GUARD_ON:
+        cliPrintf("# NULL-read guard on (reads of 0x00000000-0x000000ff): %u this boot", guard->hits);
+        if (guard->hits) {
+            cliPrintf(", the first at pc 0x%08x lr 0x%08x", guard->pc, guard->lr);
+        }
+        cliPrintLinefeed();
+        break;
+    case FAULT_NULL_GUARD_DEBUGGER:
+        cliPrintLinef("# NULL-read guard off: debugger flag C_DEBUGEN set (DHCSR 0x%08x). It comes on when it clears:"
+            " close the debugger/GDB server, unplug the probe, power cycle", guard->dhcsr);
+        break;
+    case FAULT_NULL_GUARD_NO_COMPARATOR:
+        cliPrintLine("# NULL-read guard off: the DWT has no comparator");
+        break;
+    default:
+        cliPrintLine("# NULL-read guard off: H7 only");
+        break;
+    }
+
+    if (faultRecorderBlocksArming()) {
+        cliPrintLine("# ARMING BLOCKED: a fault was stored at boot or a NULL read happened. Clear it with 'fault clear' and 'save' (or a full chip erase)");
+    }
+
+    // one record: the one that goes into the config at the next save, or the one in it
+    const faultRecord_t *rec = faultRecorderPending();
+    if (rec) {
+        cliPrintLine("# not saved yet: it goes into the config once disarmed and out of the CLI, or at the next boot");
+    } else {
+        rec = faultLog();
+    }
+    if (rec->seq == 0 && rec->magic == 0) {
+        cliPrintLine("# no fault recorded");
+        return;
+    }
+    cliFaultPrintRecord(rec);
 }
 
 static void cliStatus(const char *cmdName, char *cmdline)
@@ -6967,7 +7046,7 @@ const clicmd_t cmdTable[] = {
     CLI_COMMAND_DEF("escprog", "passthrough esc to serial", "<mode [sk/bl/ki/cc]> <index>", cliEscPassthrough),
 #endif
     CLI_COMMAND_DEF("exit", NULL, NULL, cliExit),
-    CLI_COMMAND_DEF("fault", "show the last recorded fault", "[clear | test <0..3>]", cliFault),
+    CLI_COMMAND_DEF("fault", "show the last recorded fault", "[clear | test [<name>]]", cliFault),
     CLI_COMMAND_DEF("feature", "configure features",
         "list\r\n"
         "\t<->[name]", cliFeature),

@@ -25,6 +25,12 @@
 // fault into faultNoinit (.persistent_data, not cleared at boot), stops the motors with the
 // unchanged stopMotors() path and resets. A hang in stopMotors() is caught by the IWDG (1 s).
 // faultRecorderSaveToConfig() copies the record into PG_FAULT_LOG at the next boot.
+//
+// NULL-read guard (H7): DWT comparator 0 watches data reads of 0x00000000-0x000000ff. A hit enters
+// DebugMon_Handler(), which records it like a fault (FAULT_FLAG_NULL_READ), blocks arming and returns:
+// no motor stop, no reset. faultRecorderUpdate() saves the record once disarmed and out of the CLI.
+// Code sits at 0x0 (the first FAST_CODE function): it must not read 0x0-0xff itself (no literal pool or
+// tbb/tbh table there), else every call of it counts as a NULL read. It doesn't in the builds checked.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -34,6 +40,8 @@
 #include "platform.h"
 
 #include "build/version.h"
+
+#include "cli/cli.h"
 
 #include "config/config.h"
 
@@ -68,17 +76,40 @@ PG_REGISTER(faultRecord_t, faultLog, PG_FAULT_LOG, 0);
 // flash, which unblocks arming without 'fault clear'. Change it only together with carrying the block over.
 _Static_assert(sizeof(faultRecord_t) == 440, "faultRecord_t changed: see the comment above");
 
+enum {
+    FAULT_TEST_NULL_READ,
+    FAULT_TEST_NULL_WRITE,
+    FAULT_TEST_NULL_CALL,
+    FAULT_TEST_WILD_READ,
+    FAULT_TEST_UNDEF,
+    FAULT_TEST_IRQ,
+};
+
+const faultTest_t faultTests[FAULT_TEST_COUNT] = {
+    [FAULT_TEST_NULL_READ]  = { "nullread",  false, "NULL read (no reset), pc a few instructions after the read in faultRecorderTest(), arming blocked" },
+    [FAULT_TEST_NULL_WRITE] = { "nullwrite", true,  "MemManage, DACCVIOL, MemManage address 0x00000000" },
+    [FAULT_TEST_NULL_CALL]  = { "nullcall",  true,  "UsageFault, INVSTATE, pc 0x00000000, lr in faultRecorderTest()" },
+    [FAULT_TEST_WILD_READ]  = { "wildread",  true,  "BusFault, PRECISERR, BusFault address 0x00010000" },
+    [FAULT_TEST_UNDEF]      = { "undef",     true,  "UsageFault, UNDEFINSTR" },
+    [FAULT_TEST_IRQ]        = { "irq",       true,  "unhandled IRQ, vector 16 (interrupt 0, WWDG)" },
+};
+
 #if defined(MOCKUP) || defined(SIMULATOR_BUILD)
 
 // no fault handlers on the host
+static const faultNullGuard_t nullGuardOff;
 void faultRecorderInit(void) {}
 bool faultRecorderSaveToConfig(void) { return false; }
 void faultRecorderIndicate(void) {}
+void faultRecorderUpdate(void) {}
 bool faultRecorderBootAfterFault(void) { return false; }
 bool faultRecorderBlocksArming(void) { return false; }
 uint32_t faultRecorderResetCause(void) { return 0; }
 const char *faultVectorName(uint32_t vector) { UNUSED(vector); return "none"; }
-void faultRecorderTest(int type) { UNUSED(type); }
+const faultRecord_t *faultRecorderPending(void) { return NULL; }
+void faultRecorderClear(void) { memset(faultLogMutable(), 0, sizeof(faultRecord_t)); }
+const faultNullGuard_t *faultRecorderNullGuard(void) { return &nullGuardOff; }
+void faultRecorderTest(int index) { UNUSED(index); }
 
 #else // MCU
 
@@ -90,6 +121,8 @@ typedef struct faultNoinit_s {
 #if defined(STM32H7)
 // .persistent_data is NOLOAD and not cleared by the startup code, so it survives a reset (not a power cycle)
 #define FAULT_RECORDER_RESETS
+// a read of 0x0-0xff doesn't fault on H7 (ITCM): DWT watchpoint + DebugMon, see faultNullGuardInit()
+#define FAULT_NULL_GUARD
 static faultNoinit_t faultNoinit __attribute__((section(".persistent_data"), aligned(4)));
 #else
 // no .persistent_data in all linker scripts: keep the record in RAM and freeze (read it with a debugger)
@@ -103,8 +136,9 @@ uint32_t faultCalleeSaved[8] __attribute__((used)); // r4..r11
 static volatile uint32_t faultInHandler;
 static bool bootAfterFault;
 static bool savedThisBoot;
-static bool armingBlocked;
+static volatile bool armingBlocked;
 static uint32_t resetCause;
+static faultNullGuard_t nullGuard;
 
 static uint32_t faultChecksum(const faultRecord_t *rec)
 {
@@ -120,6 +154,12 @@ static uint32_t faultChecksum(const faultRecord_t *rec)
 static bool faultRecordValid(const faultRecord_t *rec)
 {
     return rec->magic == FAULT_RECORD_MAGIC && rec->seq != 0 && rec->checksum == faultChecksum(rec);
+}
+
+// anything but an all-zero record in the config (also one with a bad checksum)
+static bool faultRecordStored(void)
+{
+    return faultLog()->magic != 0 || faultLog()->seq != 0;
 }
 
 // RAM that can be read without a fault (the stacked frame may be anywhere after a stack overflow)
@@ -172,6 +212,19 @@ static void faultCleanCache(void)
 #if defined(__DCACHE_PRESENT) && (__DCACHE_PRESENT == 1U)
     if (SCB->CCR & SCB_CCR_DC_Msk) {
         SCB_CleanDCache(); // the record must be in RAM, not in the cache, when the MCU resets
+    }
+#endif
+}
+
+// faultNoinit from the cache into RAM, so that a reset doesn't lose it
+static void faultCleanRecord(void)
+{
+#if defined(__DCACHE_PRESENT) && (__DCACHE_PRESENT == 1U)
+    if (SCB->CCR & SCB_CCR_DC_Msk) {
+        // this CMSIS version wants a start on a cache line
+        const uint32_t start = (uint32_t)&faultNoinit & ~31u;
+        const uint32_t end = (uint32_t)&faultNoinit + sizeof(faultNoinit);
+        SCB_CleanDCache_by_Addr((uint32_t *)start, end - start);
     }
 #endif
 }
@@ -378,6 +431,95 @@ void UsageFault_Handler(void) __attribute__((alias("faultHandlerEntry")));
 void NMI_Handler(void) __attribute__((alias("faultHandlerEntry")));
 #endif
 
+#ifdef FAULT_NULL_GUARD
+
+// Called by DebugMon_Handler() on the stack of the interrupted code, returns to it. Only records: no motor
+// stop, no reset, the flight goes on. Arming stays blocked from now on (set while disarmed, see core.c).
+void faultNullReadHandler(uint32_t *frame, uint32_t excReturn, uint32_t msp) __attribute__((used));
+void faultNullReadHandler(uint32_t *frame, uint32_t excReturn, uint32_t msp)
+{
+    armingBlocked = true;
+
+    const bool first = nullGuard.hits == 0;
+    if (nullGuard.hits < UINT32_MAX) {
+        nullGuard.hits++;
+    }
+    if (first) {
+        if (faultRamReadable((uint32_t)frame, 8 * 4)) {
+            nullGuard.lr = frame[5];
+            nullGuard.pc = frame[6];
+        }
+        faultRecord_t *rec = &faultNoinit.record;
+        if (!faultRecordValid(rec)) { // a fault from before this boot that isn't in the config yet is kept
+            faultRecord(rec, frame, excReturn, msp); // dfsr shows DWTTRAP
+            rec->flags |= FAULT_FLAG_NULL_READ;
+            rec->checksum = faultChecksum(rec);
+            faultCleanRecord();
+        }
+    }
+
+    (void)DWT->FUNCTION0;             // reading it clears MATCHED
+    SCB->DFSR = SCB_DFSR_DWTTRAP_Msk; // write one to clear
+}
+
+// DebugMonitor exception, entered by the NULL-read watchpoint (DWTTRAP). A BKPT without a debugger
+// enters it as well (it would be a HardFault without the monitor): that goes to the fault handler.
+// Naked: saves r4-r11 for the record like faultHandlerEntry(), but stays on the current stack.
+__attribute__((naked, used)) void DebugMon_Handler(void)
+{
+    __asm volatile(
+        "ldr   r0, =0xE000ED30              \n" // SCB->DFSR
+        "ldr   r0, [r0]                     \n"
+        "tst   r0, #2                       \n" // BKPT
+        "beq   1f                           \n"
+        "b     faultHandlerEntry            \n" // r0 is in the exception frame, lr is still EXC_RETURN
+        "1:                                 \n"
+        "ldr   r2, =faultCalleeSaved        \n"
+        "stmia r2, {r4-r11}                 \n"
+        "tst   lr, #4                       \n"
+        "ite   eq                           \n"
+        "mrseq r0, msp                      \n"
+        "mrsne r0, psp                      \n"
+        "mov   r1, lr                       \n"
+        "mrs   r2, msp                      \n"
+        "b     faultNullReadHandler         \n" // returns from the exception with lr = EXC_RETURN
+        ".ltorg                             \n"
+    );
+}
+
+// DWT comparator 0: watchpoint on data reads of 0x00000000-0x000000ff (a member of a struct through
+// NULL). Writes there fault anyway (ITCM is read-only under the MPU). Not seen: reads in interrupts
+// of priority 0 and in fault handlers (DebugMon can't preempt them, the hit is ignored), reads at
+// NULL + 0x100 or more, and DMA.
+static void faultNullGuardInit(void)
+{
+    nullGuard.dhcsr = CoreDebug->DHCSR;
+    if (nullGuard.dhcsr & CoreDebug_DHCSR_C_DEBUGEN_Msk) {
+        // A debugger is attached, or was since the last power-on reset and didn't clear C_DEBUGEN when it
+        // left (only a debugger or a power-on reset clears it): a watchpoint would halt the core instead
+        // of entering DebugMon. faultRecorderUpdate() tries again.
+        nullGuard.state = FAULT_NULL_GUARD_DEBUGGER;
+        return;
+    }
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->LAR = 0xC5ACCE55; // unlock, as cycleCounterInit()
+    if (((DWT->CTRL & DWT_CTRL_NUMCOMP_Msk) >> DWT_CTRL_NUMCOMP_Pos) == 0) {
+        nullGuard.state = FAULT_NULL_GUARD_NO_COMPARATOR;
+        return;
+    }
+    DWT->FUNCTION0 = 0;
+    DWT->COMP0 = 0x00000000;
+    DWT->MASK0 = 8;           // ignore address bits 0..7: 0x00000000-0x000000ff
+    DWT->FUNCTION0 = 5;       // watchpoint, data reads
+    (void)DWT->FUNCTION0;     // clear MATCHED
+    SCB->DFSR = SCB->DFSR;    // clear old debug events (write one to clear)
+    NVIC_SetPriority(DebugMonitor_IRQn, 0);
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_MON_EN_Msk;
+    nullGuard.state = FAULT_NULL_GUARD_ON;
+}
+
+#endif // FAULT_NULL_GUARD
+
 void faultRecorderInit(void)
 {
     bootAfterFault = faultNoinit.rebootMagic == FAULT_REBOOT_MAGIC;
@@ -392,27 +534,79 @@ void faultRecorderInit(void)
     // own handlers for MemManage, BusFault and UsageFault (else they escalate to HardFault, where a
     // second fault locks up the core); this does not trap anything that didn't fault before
     SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk | SCB_SHCSR_USGFAULTENA_Msk;
+
+#ifdef FAULT_NULL_GUARD
+    faultNullGuardInit();
+#endif
+}
+
+// The record in RAM into the config. A NULL read doesn't replace a stored record (a fault matters more;
+// the NULL read still shows in 'fault' until the reboot); a fault replaces any (the newest fault wins).
+static void faultMoveToConfig(void)
+{
+    faultRecord_t *rec = &faultNoinit.record;
+    if (!faultRecordValid(rec)) {
+        return;
+    }
+    const bool nullReadOverStored = (rec->flags & FAULT_FLAG_NULL_READ) && faultRecordStored();
+    if (!nullReadOverStored && memcmp(rec, faultLog(), sizeof(*rec)) != 0) {
+        memcpy(faultLogMutable(), rec, sizeof(*rec));
+        writeUnmodifiedConfigToEEPROM();
+        savedThisBoot = true;
+    }
+    // now in the config: forget the RAM copy, so a later reset doesn't bring back a cleared record
+    rec->magic = 0;
+    faultCleanRecord();
 }
 
 bool faultRecorderSaveToConfig(void)
 {
-    faultRecord_t *rec = &faultNoinit.record;
-    if (faultRecordValid(rec)) {
-        if (memcmp(rec, faultLog(), sizeof(*rec)) != 0) {
-            memcpy(faultLogMutable(), rec, sizeof(*rec));
-            writeUnmodifiedConfigToEEPROM();
-            savedThisBoot = true;
-        }
-        // now in the config: forget the RAM copy, so a later reset doesn't bring back a cleared record
-        rec->magic = 0;
-        faultCleanCache();
-    }
+    faultMoveToConfig();
 
     // Anything but an all-zero record in the config (also one with a bad checksum) blocks arming for this
-    // whole boot. 'fault clear' only zeroes the config in RAM: the block ends with 'save' (which reboots).
-    armingBlocked = faultLog()->magic != 0 || faultLog()->seq != 0;
+    // whole boot, and so does a NULL read. 'fault clear' only zeroes the config in RAM: the block ends with
+    // 'save' (which reboots).
+    armingBlocked = faultRecordStored() || nullGuard.hits > 0;
 
     return savedThisBoot;
+}
+
+void faultRecorderUpdate(void)
+{
+#ifdef FAULT_NULL_GUARD
+    if (nullGuard.state == FAULT_NULL_GUARD_DEBUGGER && !(CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk)) {
+        faultNullGuardInit(); // the debugger has left and cleared C_DEBUGEN
+    }
+#endif
+
+    // A NULL-read record is saved once that disturbs nothing: not armed (the flash write stalls the CPU for
+    // up to a few seconds) and not in the CLI (the config may hold changes the user hasn't saved).
+    if (faultNoinit.record.magic != FAULT_RECORD_MAGIC || ARMING_FLAG(ARMED) || cliMode) {
+        return;
+    }
+    schedulerIgnoreTaskExecTime();
+    faultMoveToConfig();
+}
+
+const faultRecord_t *faultRecorderPending(void)
+{
+    const faultRecord_t *rec = &faultNoinit.record;
+    if (!faultRecordValid(rec) || ((rec->flags & FAULT_FLAG_NULL_READ) && faultRecordStored())) {
+        return NULL;
+    }
+    return rec;
+}
+
+void faultRecorderClear(void)
+{
+    memset(faultLogMutable(), 0, sizeof(faultRecord_t));
+    faultNoinit.record.magic = 0;
+    faultCleanRecord();
+}
+
+const faultNullGuard_t *faultRecorderNullGuard(void)
+{
+    return &nullGuard;
 }
 
 void faultRecorderIndicate(void)
@@ -462,25 +656,41 @@ const char *faultVectorName(uint32_t vector)
     }
 }
 
-void faultRecorderTest(int type)
+void faultRecorderTest(int index)
 {
-    switch (type) {
-    case 0:
-        // write to ITCM, read-only under the MPU on H7 (memprot): MemManage, DACCVIOL
-        *(volatile uint32_t *)0x00000100 = 0;
-        break;
-    case 1:
-        __asm volatile("udf #0"); // undefined instruction: UsageFault, UNDEFINSTR
-        break;
-    case 2: {
-        // call through an address without the Thumb bit: UsageFault, INVSTATE
-        void (*fn)(void) = (void (*)(void))0x08000000;
-        fn();
+    struct my_struct { int myInt; };
+    // volatile: else GCC knows that the pointer is NULL and may compile the access into a trap (udf)
+    struct my_struct *volatile myStruct = NULL;
+
+    switch (index) {
+    case FAULT_TEST_NULL_READ: {
+        // reads 0x00000000: no fault on H7 (ITCM, returns code bytes), the NULL-read guard sees it
+        volatile int a; // volatile: else the read of a value nobody uses is dropped
+        a = myStruct->myInt;
+        UNUSED(a);
         break;
     }
-    case 3:
+    case FAULT_TEST_NULL_WRITE:
+        // writes 0x00000000: ITCM is read-only under the MPU, MemManage
+        myStruct->myInt = 7;
+        break;
+    case FAULT_TEST_NULL_CALL: {
+        // branch to 0x0 without the Thumb bit: UsageFault, INVSTATE before anything runs there
+        void (*volatile nullFn)(void) = NULL;
+        nullFn();
+        break;
+    }
+    case FAULT_TEST_WILD_READ:
+        // NULL + 64 KiB or more is past ITCM, unmapped: BusFault. An integer address: NULL arithmetic is
+        // undefined (GCC may turn it into a trap).
+        UNUSED(*(const volatile uint32_t *)(uintptr_t)0x00010000);
+        break;
+    case FAULT_TEST_UNDEF:
+        __asm volatile("udf #0");
+        break;
+    case FAULT_TEST_IRQ:
 #if defined(STM32H7)
-        // an interrupt without a handler: Default_Handler, which on H7 goes here
+        // an interrupt without a handler: Default_Handler, which on H7 goes to the fault handler
         NVIC_SetPriority(WWDG_IRQn, 0);
         NVIC_EnableIRQ(WWDG_IRQn);
         NVIC_SetPendingIRQ(WWDG_IRQn);

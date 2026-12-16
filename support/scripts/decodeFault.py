@@ -60,13 +60,21 @@ def main():
         if line.startswith("#"):
             print(line)
 
-    regs = dict((k, int(v, 16)) for k, v in re.findall(r"\b(pc|lr|sp|r\d+|cfsr|hfsr|mmfar|bfar|exc_return)\s+0x([0-9a-fA-F]+)", text))
+    # registers only from the record ("fault ..." lines), not from the "# NULL-read guard ... pc ... lr" line
+    record = "\n".join(line for line in text.splitlines() if line.startswith("fault "))
+    regs = dict((k, int(v, 16)) for k, v in re.findall(r"\b(pc|lr|sp|r\d+|cfsr|hfsr|mmfar|bfar|exc_return)\s+0x([0-9a-fA-F]+)", record))
+    null_read = re.search(r"^# fault \d+: NULL read", text, re.M) is not None
+    guard = re.search(r"NULL-read guard .*first at pc 0x([0-9a-fA-F]+) lr 0x([0-9a-fA-F]+)", text)
     stack = []
     for m in re.finditer(r"fault stack 0x([0-9a-fA-F]+):((?:\s+[0-9a-fA-F]{8})+)", text):
         base = int(m.group(1), 16)
         for k, w in enumerate(m.group(2).split()):
             stack.append((base + 4 * k, int(w, 16)))
 
+    if "pc" not in regs and guard:
+        # no record (a stored fault was kept instead of the NULL read): decode the guard's first pc/lr
+        regs = {"pc": int(guard.group(1), 16), "lr": int(guard.group(2), 16)}
+        null_read = True
     if "pc" not in regs:
         sys.exit("no 'fault pc' line found: paste the complete output of the CLI command `fault`")
 
@@ -93,7 +101,11 @@ def main():
             print(" " * 36 + extra)
 
     print()
-    show("pc (faulting instr.)", pc & ~1)
+    if null_read:
+        # the watchpoint fires after the read: the read is a few instructions before pc
+        show("pc (after NULL read)", pc & ~1)
+    else:
+        show("pc (faulting instr.)", pc & ~1)
     if code_address(lr):
         show("lr (caller)", (lr & ~1) - 2)
     elif lr:

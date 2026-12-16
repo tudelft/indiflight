@@ -48,6 +48,7 @@
 
 #include "config/config.h"
 #include "fc/core.h"
+#include "fc/hardfaults.h"
 #include "fc/rc.h"
 #include "fc/dispatch.h"
 #include "fc/rc_controls.h"
@@ -151,6 +152,8 @@ static void taskMain(timeUs_t currentTimeUs)
 #ifdef USE_FLASHFS
     flashfsEraseAsync();
 #endif
+
+    faultRecorderUpdate(); // a NULL read into the config, once disarmed and out of the CLI
 }
 
 static void taskHandleSerial(timeUs_t currentTimeUs)

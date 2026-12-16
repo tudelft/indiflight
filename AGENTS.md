@@ -247,7 +247,7 @@ cd obj/sim_dfswitch/flight2 && python ../../../support/simulation/windSpinTailsi
 `faultHandlerEntry()`, which switches to its own stack and calls `hard_fault_handler_c()`. That records
 pc/lr/registers/CFSR/HFSR/MMFAR/BFAR/stack into `.persistent_data` RAM, starts the IWDG (1 s), calls the
 unchanged `stopMotors()` once and resets (H7 only; elsewhere it freezes). The next boot copies the record
-into `PG_FAULT_LOG` (`faultRecorderSaveToConfig()` in `init.c`); CLI `fault` / `fault clear` / `fault test N`,
+into `PG_FAULT_LOG` (`faultRecorderSaveToConfig()` in `init.c`); CLI `fault` / `fault clear` / `fault test <name>`,
 decoded with `support/scripts/decodeFault.py`. User steps: `docs/FaultRecorder.md`. Keep the motor stop path
 (`stopMotors()` -> `motorWriteAll()` -> DShot driver) unchanged, and don't use `micros()`-based waits in it:
 `micros()` doesn't advance in a fault handler. If `faultRecord_t` changes, bump the PG version.
@@ -256,6 +256,12 @@ on bit 16, upstream's unused `MSP`; checked in `updateArmingStatus()`, `tryArm()
 `doNotTolerateDuringThrow`). Only `fault clear` (prints the record first) + `save`, or a full chip erase, clear it:
 `resetConfig()` skips `PG_FAULT_LOG`. A new PG version for it would drop stored records and unblock arming, so
 `faultRecord_t`'s size is asserted.
+NULL-read guard (H7): DWT comparator 0 watches data reads of 0x0-0xff (reads there don't fault: ITCM).
+`DebugMon_Handler()` records the first one per boot as a `faultRecord_t` with `FAULT_FLAG_NULL_READ` (vector 12),
+sets `armingBlocked` and returns: no motor stop, no reset. `faultRecorderUpdate()` (`taskMain`) saves it when
+disarmed and not in the CLI. ITCM code starts at 0x0 (`uartIrqHandler`): code at 0x0-0xff must not read its own
+bytes there (a literal pool or tbb/tbh table is a data read), else every call is a NULL read. Off if `C_DEBUGEN` was set at boot (a watchpoint
+would halt the core). Don't use DWT comparator 0 or `DebugMon` for anything else.
 
 ## Adding or modifying a blackbox log signal
 

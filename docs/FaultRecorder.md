@@ -6,6 +6,12 @@ interrupt without a handler. The record survives the reset and a later power cyc
 CLI command `fault` shows it. A plain hang (an endless loop without a fault) is **not**
 recorded: see "Hangs are not recorded" below.
 
+A *read* through a NULL pointer is not a fault on H7, as long as the offset is below 64 KiB:
+address 0 is ITCM (fast code), which can be read. The NULL-read guard catches reads of the first
+256 bytes: it records them without stopping the motors and blocks arming after the landing. See
+"NULL reads" below. A NULL write faults (ITCM is read-only under the MPU), and so does a read or
+write at NULL + 64 KiB or more (unmapped).
+
 Supported on STM32H7 (MTKS-H743). On other MCUs the handler records into normal RAM and
 freezes, so the record can only be read with a debugger.
 
@@ -29,9 +35,38 @@ freezes, so the record can only be read with a debugger.
 5. At the next boot the record is copied into the config flash. LED0 and LED1 then flash
    alternately and fast for 1 s.
 
+## NULL reads: recorded, arming blocked, no reset
+
+A read of address 0x00000000 to 0x000000ff is a read of a struct member through a NULL pointer
+(offset below 256). On H7 it doesn't fault. A debug watchpoint (DWT comparator 0) catches it
+instead. The flight goes on:
+
+- The first read of a boot is recorded like a fault, with registers and stack. It shows in
+  `fault` as `NULL read (watchpoint, ...)`. `pc` is a few instructions after the read, because
+  the watchpoint fires only after the read has completed. Look a few lines before it.
+- The motors are **not** stopped and the FC does **not** reset. The read returns what it always
+  returned: the bytes of the code at the start of ITCM.
+- Arming is blocked from then on, but only while disarmed: a read in flight changes nothing
+  until the landing. After that, the FC can't arm again until the record is cleared.
+- The record goes into the config flash once the FC is disarmed and the CLI is closed, or at the
+  next boot if it reset before that. Writing the flash stalls the CPU for 1 to 2 s, so it waits
+  until the FC is disarmed. In the CLI, the config may hold changes you haven't saved yet, so it
+  waits there too.
+- `fault` also counts all NULL reads since boot and shows the `pc`/`lr` of the first one.
+- A NULL read doesn't replace a stored fault record. A later fault replaces the NULL-read record.
+
+Not caught:
+
+- a read at NULL + 256 or more: ITCM code there reads its own constants (literal pools), which
+  would trigger the watchpoint all the time;
+- a read inside an interrupt of priority 0 or inside a fault handler, because the debug monitor
+  can't interrupt them;
+- a read by DMA;
+- every read while the debugger flag is set (see "With a debugger").
+
 ## Arming is blocked until the record is cleared
 
-As long as a fault record is stored, the FC refuses to arm, on every boot, whatever the
+As long as a fault record is stored, or after a NULL read in this boot, the FC refuses to arm, on every boot, whatever the
 switches do. The throw-to-arm sequence doesn't start either. The arming disable flag is
 `FAULT` in the CLI (`status`) and on the OSD. The configurator still shows it under its old
 upstream name `MSP` (bit 16, which indiflight never set).
@@ -60,17 +95,21 @@ a boot loop. Only that second record is then lost on a power cycle.
 ## Enabling it
 
 Nothing to configure: every build from this version on has it. To check that it works on
-the bench, with props off:
+the bench, with props off, run `fault test <name>`. `fault test` alone lists the tests.
 
-```
-fault test 0      # write into ITCM: MemManage, DACCVIOL
-fault test 1      # undefined instruction: UsageFault, UNDEFINSTR
-fault test 2      # jump without the Thumb bit: UsageFault, INVSTATE
-fault test 3      # interrupt without a handler (WWDG): "unhandled IRQ", IRQ 0
-```
+| Test | What it does | `fault` then shows |
+|---|---|---|
+| `nullread` | `a = myStruct->myInt` with `myStruct` NULL | NULL read, `pc` in `faultRecorderTest()`; no reset, arming blocked |
+| `nullwrite` | `myStruct->myInt = 7` with `myStruct` NULL | MemManage, DACCVIOL, address 0x00000000 |
+| `nullcall` | call through a NULL function pointer | UsageFault, INVSTATE, `pc` 0x00000000 |
+| `wildread` | read at 0x00010000 (NULL + 64 KiB, past ITCM) | BusFault, PRECISERR, address 0x00010000 |
+| `undef` | undefined instruction | UsageFault, UNDEFINSTR |
+| `irq` | interrupt without a handler (WWDG) | unhandled IRQ, vector 16 |
 
-The FC resets. Reconnect and type `fault`. `test` is refused while armed. Every test leaves
-a record, so arming stays blocked until `fault clear` and `save`.
+All tests except `nullread` reset the FC: reconnect and type `fault`. `nullread` prints the
+record right away. If it says `NOT CAUGHT`, the guard is off, usually because a debugger was
+attached since the last power-on: power cycle and try again. `test` is refused while armed.
+Every test leaves a record, so arming stays blocked until `fault clear` and `save`.
 
 ## After a crash: reading the record
 
@@ -143,14 +182,14 @@ without a chip erase keeps the record, but the ELF must then still be the old on
 
 | Field | Meaning |
 |---|---|
-| `pc` | Faulting instruction. Exact, except for `IMPRECISERR` (bus fault on a buffered write), where it is a few instructions later. |
+| `pc` | Faulting instruction. Exact, except for `IMPRECISERR` (bus fault on a buffered write) and NULL reads, where it is a few instructions later. |
 | `lr` | Return address of the faulting function (its caller), unless the function had already overwritten it. |
 | `sp` | Stack pointer of the faulting code. Normal stack: 0x2001e000..0x2001fff8 (DTCM). Lower means a stack overflow. |
 | `xpsr` low 9 bits | 0: main loop/task. Otherwise the exception that was running: >= 16 is interrupt `n - 16` (IRQ number in `stm32h743xx.h`). |
 | `cfsr` | Fault type bits, decoded in the `# cause` lines. |
 | `mmfar`, `bfar` | Faulting data address, valid only if the `# cause` line shows it. |
 | `arming`, `modes` | `armingFlags`, `flightModeFlags` (bits as in `fc/runtime_config.h`). |
-| `flags` | 1 fault inside the handler, 2 stack frame not readable, 4 FPU frame, 8 froze, 16 armed. |
+| `flags` | 1 fault inside the handler, 2 stack frame not readable, 4 FPU frame, 8 froze, 16 armed, 32 NULL read (no reset). |
 
 ## Hangs are not recorded
 
@@ -214,8 +253,22 @@ at a `BKPT`, but only when a debugger is attached. It does not reset. The record
 Without a reset, a J-Link can also read the record from RAM: attach without a reset and
 read `faultNoinit`.
 
+The NULL-read guard stays off while the debugger flag `C_DEBUGEN` (DHCSR bit 0) is set. With
+it set, the watchpoint would halt the core instead of only recording the read. A debugger sets
+the flag when it attaches, for example when flashing with a J-Link. Only the debugger itself or
+a power-on reset clears it; a normal reset doesn't. `fault` then shows
+`NULL-read guard off: debugger flag C_DEBUGEN set`. The guard comes on by itself once the flag
+clears: close the debugger or GDB server, then unplug the probe and power cycle the FC. The
+power cycle must remove all power, including USB, and the probe must not power the board. If a debugger
+attaches while the guard is on, a NULL read halts the core at the read, which is handy for
+debugging.
+
 ## Implementation
 
-`src/main/fc/hardfaults.c` (handler, boot save, `PG_FAULT_LOG`), `src/main/cli/cli.c`
-(`fault`), `src/main/fc/init.c` (`faultRecorderInit()`, `faultRecorderSaveToConfig()`,
-`faultRecorderIndicate()`), and `Default_Handler` in `src/main/startup/startup_stm32h7*.s`.
+`src/main/fc/hardfaults.c` (handler, NULL-read guard with `DebugMon_Handler()`, boot save,
+`PG_FAULT_LOG`), `src/main/cli/cli.c` (`fault`), `src/main/fc/init.c` (`faultRecorderInit()`,
+`faultRecorderSaveToConfig()`, `faultRecorderIndicate()`), `src/main/fc/tasks.c`
+(`faultRecorderUpdate()` saves a NULL read), `Default_Handler` in
+and `src/main/startup/startup_stm32h7*.s`. The code at the start of ITCM (0x0, `uartIrqHandler`)
+must not read 0x0-0xff itself (no literal pool or table branch there): each such read would count
+as a NULL read and block arming.

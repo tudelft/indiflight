@@ -288,8 +288,10 @@ void updateArmingStatus(void)
     if (ARMING_FLAG(ARMED)) {
         LED0_ON;
     } else {
-        // A firmware fault recorded before this boot blocks arming until the record is cleared with the CLI
-        // ('fault clear', 'save') or by a full chip erase. Nothing unsets this flag (the throw keeps it too).
+        // A firmware fault recorded before this boot, or a NULL read in this one (only set here, while
+        // disarmed: a NULL read in flight changes nothing until the landing), blocks arming until the record
+        // is cleared with the CLI ('fault clear', 'save') or by a full chip erase. Nothing unsets this flag
+        // (the throw keeps it too).
         if (faultRecorderBlocksArming()) {
             setArmingDisabled(ARMING_DISABLED_FAULT_RECORD);
         }
