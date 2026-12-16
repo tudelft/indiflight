@@ -111,11 +111,17 @@ to SI units. The one exception: the time column is unwrapped to 64 bit.
   it runs `SCHED_FIFO` (`-p`, needs root or `CAP_SYS_NICE`), with its ring locked in RAM (not `mlockall`: that would pin every later allocation too) and optionally pinned to a core (`-c`).
   The decoder thread drains the ring, so a slow decode (about 10 ms worst case on a PC) cannot stall the UART read. If it ever
   falls more than 5 s behind, data is dropped and counted (`ring drops`).
-- When the stream stops without the end of a log (FC freeze, crash, brownout), `-i` ms (default 500) after the last
-  byte everything buffered is decoded, written and `fdatasync`ed, so it survives the Pi losing power next. Without
-  this, up to `decode_every_bytes` (64 kB, ~330 ms) of undecoded data plus the 64 kB stdio buffers of the CSV and
-  `.BFL` stayed in memory until the program exited. A stream that resumes afterwards decodes exactly as without
-  the pause. Data still in the page cache when the Pi dies at the *same* instant as the FC can still be lost.
+- Getting the data onto the SD card (`-s`, `-i`), so that a brownout of the Pi loses as little as possible:
+  - Every `-s` ms (default 1000, 0 = off) the CSV and `.BFL` are flushed and `fdatasync`ed. Without it, written data
+    stays in the page cache for up to ~30 s (`vm.dirty_expire_centisecs`) and is lost with the Pi's power. Logs cut
+    by a brownout ended on a 4 kB boundary: the stdio buffers are 4 kB (glibc's default, `st_blksize`; the
+    `setvbuf(f, NULL, _IOFBF, 64k)` that used to be here was ignored by glibc), so the files only grow in 4 kB steps.
+  - When the stream stops without the end of a log (FC freeze, crash, brownout), `-i` ms (default 500) after the last
+    byte the undecoded data (up to `decode_every_bytes`, 64 kB, ~330 ms at 2 Mbaud) is decoded too, then flushed and
+    synced. A stream that resumes afterwards decodes exactly as without the pause.
+  - `fdatasync` runs in its own thread at normal priority, so neither the reader nor the decoder waits for the card.
+    The longest sync is shown as `disk sync max` in the `-v` status line. The data written is the same as without
+    `-s`, just in 1 s portions instead of bursts every 5-30 s; the extra is one ext4 journal commit per second.
 - `low_latency` is set on the tty and it is put in raw mode, 8N1, no flow control.
 - The parser prints diagnostics for ordinary conditions; they are silenced while it runs (`library_stderr` to keep them).
 - For files and pipes the reader waits for the decoder (no drops); a serial port cannot be stopped, so there the

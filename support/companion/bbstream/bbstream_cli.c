@@ -12,9 +12,13 @@
  * The 16-byte PL011 FIFO must be served by the kernel interrupt handler; this program can only make
  * sure that user space reads promptly. Whatever is lost anyway is caught by the packet CRCs.
  *
- * When the stream stops (the FC froze, crashed or lost power) everything still buffered is decoded, written
- * and fdatasync'ed after -i ms (default 500) without bytes, so that it is on the SD card even if the Pi loses
- * power next. Without that it would sit in memory until the program ends.
+ * Getting the data onto the SD card, so that a brownout of the Pi loses as little as possible:
+ *   - every -s ms (default 1000) the output files are flushed and fdatasync'ed. Without it, written data waits
+ *     in the page cache for up to ~30 s (dirty_expire_centisecs) and is lost with the Pi's power.
+ *   - when the stream stops (the FC froze, crashed or lost power), after -i ms (default 500) without bytes the
+ *     undecoded data is decoded too, then flushed and synced. Without it, it would wait for the program's exit.
+ * fdatasync runs in a third thread, so the decoder never waits for the SD card (a slow card can stall for
+ * hundreds of ms). Flushing only hands the bytes to the kernel (write), which does not wait for the card.
  */
 #define _GNU_SOURCE
 #include "bbstream.h"
@@ -70,10 +74,50 @@ static int backpressure;  // files and pipes can wait for the decoder, a serial 
 
 static void on_sigint(int s) { (void) s; stop = 1; }
 
-static void flush_file(FILE *f, const char *path)
+/* ---------------------------------------------------------------- fdatasync thread */
+
+static pthread_mutex_t sync_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t sync_cv = PTHREAD_COND_INITIALIZER;
+static bool sync_req, sync_quit;  // under sync_mx
+static int sync_fd[2] = { -1, -1 };
+static const char *sync_path[2];
+static _Atomic uint32_t sync_us_max;  // longest fdatasync round, for -v
+
+static void *sync_thread(void *arg)
 {
-    if (!f) return;
-    if (fflush(f) || fdatasync(fileno(f))) perror(path);
+    (void) arg;
+    pthread_mutex_lock(&sync_mx);
+    for (;;) {
+        while (!sync_req && !sync_quit) pthread_cond_wait(&sync_cv, &sync_mx);
+        if (!sync_req) break;  // quit, nothing left to do
+        sync_req = false;  // requests made while syncing are coalesced into the next round
+        pthread_mutex_unlock(&sync_mx);
+        const double t0 = mono_ms();
+        for (int i = 0; i < 2; i++) {
+            if (sync_fd[i] >= 0 && fdatasync(sync_fd[i])) perror(sync_path[i]);
+        }
+        const uint32_t us = (uint32_t) ((mono_ms() - t0) * 1e3);
+        if (us > atomic_load(&sync_us_max)) atomic_store(&sync_us_max, us);
+        pthread_mutex_lock(&sync_mx);
+    }
+    pthread_mutex_unlock(&sync_mx);
+    return NULL;
+}
+
+static void request_sync(void)
+{
+    pthread_mutex_lock(&sync_mx);
+    sync_req = true;
+    pthread_cond_signal(&sync_cv);
+    pthread_mutex_unlock(&sync_mx);
+}
+
+// hand what stdio holds to the kernel, then have the sync thread put it on the card
+static void flush_outputs(FILE *f1, const char *p1, FILE *f2, const char *p2)
+{
+    if (f1 && fflush(f1)) perror(p1);
+    if (f2 && fflush(f2)) perror(p2);
+    request_sync();
 }
 
 /* ---------------------------------------------------------------- CSV output, written as rows arrive */
@@ -296,22 +340,24 @@ static void print_status(const bbs_t *b, const char *dev_is_tty)
 {
     const bbs_stats_t *s = bbs_stats(b);
     fprintf(stderr,
-        "rows %zu | pkts ok %llu crc %llu lost %llu (fc dropped %llu) skipped %lluB | logs %llu | hdr copies %llu/%llu used | resyncs %llu | decodes %llu (max %.1f ms) | ring drops %lluB%s\n",
+        "rows %zu | pkts ok %llu crc %llu lost %llu (fc dropped %llu) skipped %lluB | logs %llu | hdr copies %llu/%llu used | resyncs %llu | decodes %llu (max %.1f ms) | ring drops %lluB | disk sync max %.0f ms%s\n",
         (size_t) s->rows, (unsigned long long) s->packets_ok, (unsigned long long) s->packets_bad_crc,
         (unsigned long long) s->packets_lost, (unsigned long long) s->packets_dropped_tx,
         (unsigned long long) s->bytes_skipped,
         (unsigned long long) s->logs, (unsigned long long) s->header_copies, (unsigned long long) s->header_installs,
         (unsigned long long) s->resyncs, (unsigned long long) s->decodes, s->decode_ms_max,
-        (unsigned long long) atomic_load(&ring_dropped), dev_is_tty);
+        (unsigned long long) atomic_load(&ring_dropped), atomic_load(&sync_us_max) * 1e-3, dev_is_tty);
 }
 
 static void usage(const char *a0)
 {
     fprintf(stderr,
         "usage: %s (-d tty | -f file|-) [-b baud] [-o out.csv] [-r out.BFL] [-H params.csv] [-n decode_bytes] [-g header_gap_ms]\n"
-        "       [-i idle_flush_ms] [-p rt_prio] [-c reader_cpu] [-L] [-v]\n"
+        "       [-s sync_ms] [-i idle_flush_ms] [-p rt_prio] [-c reader_cpu] [-L] [-v]\n"
         "  -r  also write the log as received (a .BFL for blackbox_decode / the log tools)\n"
         "  -H  write the header values (as blackbox_decode --save-headers) to a CSV, rewritten for every new header\n"
+        "  -s  flush and fdatasync the output files this often, default 1000, 0 = off (then the kernel writes\n"
+        "      them back after up to ~30 s, which a brownout of the Pi loses)\n"
         "  -i  after this long without bytes (FC froze or lost power), decode what is buffered and write it to disk\n"
         "      (fflush + fdatasync), default 500, 0 = only at exit\n"
         "  -L  do not set ASYNC_LOW_LATENCY on the serial port\n", a0);
@@ -324,9 +370,10 @@ int main(int argc, char **argv)
     unsigned decode_bytes = 0;
     int header_gap_ms = 0;
     int idle_flush_ms = 500;
+    int sync_ms = 1000;
     int verbose = 0, opt;
 
-    while ((opt = getopt(argc, argv, "d:f:b:o:r:H:n:g:i:p:c:Lvh")) != -1) {
+    while ((opt = getopt(argc, argv, "d:f:b:o:r:H:n:g:i:s:p:c:Lvh")) != -1) {
         switch (opt) {
         case 'd': dev = optarg; break;
         case 'f': file = optarg; break;
@@ -337,6 +384,7 @@ int main(int argc, char **argv)
         case 'n': decode_bytes = (unsigned) atoi(optarg); break;
         case 'g': header_gap_ms = atoi(optarg); break;
         case 'i': idle_flush_ms = atoi(optarg); break;
+        case 's': sync_ms = atoi(optarg); break;
         case 'p': rt_prio = atoi(optarg); break;
         case 'c': reader_cpu = atoi(optarg); break;
         case 'L': low_latency = 0; break;
@@ -363,13 +411,19 @@ int main(int argc, char **argv)
     if (out) {
         csv.f = fopen(out, "w");
         if (!csv.f) { perror(out); return 1; }
-        setvbuf(csv.f, NULL, _IOFBF, 1 << 16);
     }
     if (bfl) {
         csv.bfl = fopen(bfl, "wb");
         if (!csv.bfl) { perror(bfl); return 1; }
-        setvbuf(csv.bfl, NULL, _IOFBF, 1 << 16);
     }
+    // stdio buffers: glibc's default, st_blksize (4 kB on ext4). A setvbuf(f, NULL, _IOFBF, size) that used to be
+    // here did not change that: glibc ignores the size when it is given no buffer.
+    sync_fd[0] = csv.f ? fileno(csv.f) : -1;
+    sync_fd[1] = csv.bfl ? fileno(csv.bfl) : -1;
+    sync_path[0] = out;
+    sync_path[1] = bfl;
+    pthread_t sync_th;  // normal priority: only the reader runs SCHED_FIFO
+    if (pthread_create(&sync_th, NULL, sync_thread, NULL)) { perror("pthread_create"); return 1; }
 
     signal(SIGINT, on_sigint);
     signal(SIGTERM, on_sigint);
@@ -394,6 +448,9 @@ int main(int argc, char **argv)
     // idle flush: time the decoder last took bytes from the ring, and whether they have been flushed since
     double last_rx_ms = mono_ms();
     bool unflushed = false;
+    // periodic sync (-s): time of the last one, and whether data was fed since
+    double last_sync_ms = mono_ms();
+    bool unsynced = false;
     for (;;) {
         size_t tail = atomic_load_explicit(&ring_tail, memory_order_relaxed);
         size_t head = atomic_load_explicit(&ring_head, memory_order_acquire);
@@ -418,6 +475,7 @@ int main(int argc, char **argv)
             atomic_store_explicit(&ring_tail, tail, memory_order_release);
             last_rx_ms = mono_ms();
             unflushed = true;
+            unsynced = true;
         } else if (atomic_load(&reader_done)) {
             break;
         } else {
@@ -427,12 +485,17 @@ int main(int argc, char **argv)
                 // trusted and is decoded again with the next window, and overlapping rows are skipped.
                 // The reader keeps filling the ring meanwhile, so a slow SD card cannot lose bytes.
                 bbs_decode(b);
-                flush_file(csv.f, out);
-                flush_file(csv.bfl, bfl);
-                unflushed = false;
+                flush_outputs(csv.f, out, csv.bfl, bfl);
+                unflushed = unsynced = false;
+                last_sync_ms = mono_ms();
                 if (verbose) fprintf(stderr, "stream idle for %d ms: buffered data decoded and written to disk\n", idle_flush_ms);
             }
             nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+        }
+        if (unsynced && sync_ms > 0 && mono_ms() - last_sync_ms >= sync_ms) {
+            flush_outputs(csv.f, out, csv.bfl, bfl);
+            unsynced = false;
+            last_sync_ms = mono_ms();
         }
         if (verbose && time(NULL) != last_status) {
             last_status = time(NULL);
@@ -457,6 +520,14 @@ int main(int argc, char **argv)
                  ic.overrun - ic0.overrun, ic.frame - ic0.frame, ic.parity - ic0.parity, util_max);
     }
     print_status(b, extra);
+
+    // last round in the sync thread, then it ends; the files are closed only after that
+    flush_outputs(csv.f, out, csv.bfl, bfl);
+    pthread_mutex_lock(&sync_mx);
+    sync_quit = true;
+    pthread_cond_signal(&sync_cv);
+    pthread_mutex_unlock(&sync_mx);
+    pthread_join(sync_th, NULL);
 
     int ret = 0;
     if (csv.f && fclose(csv.f)) { perror(out); ret = 1; }
