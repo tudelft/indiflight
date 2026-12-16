@@ -384,6 +384,17 @@ static inline unsigned int constrainu(unsigned int amt, unsigned int low, unsign
         return amt;
 }
 
+// Angle to [-pi, pi], unchanged if it is already in range. Always ends, unlike
+// "while (a > pi) a -= 2 pi": that loop never ends for +-Inf or |a| > ~1.3e8 (a - 2 pi == a in
+// float), and would hang the FC. Here +-Inf gives NaN, NaN stays NaN, huge values wrap exactly.
+static inline float wrapPif(float a)
+{
+    if (a > M_PIf || a < -M_PIf) {
+        a = remainderf(a, 2.0f * M_PIf);
+    }
+    return a;
+}
+
 static inline float constrainf(float amt, float low, float high)
 {
     if (amt < low)

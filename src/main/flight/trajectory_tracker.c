@@ -24,6 +24,7 @@
 #include "trajectory_tracker.h"
 
 #include <math.h>
+#include "common/maths.h"
 #include "flight/ahrs.h"
 #include "flight/ekf.h"
 #include "io/local_pos.h"
@@ -132,8 +133,7 @@ void getRefsRecoveryTrajectory(float t) {
 
     float omega = omega0*(1.0f - t/tf);                 // angular velocity
     float theta = theta0 + omega0*(t - 0.5f*t*t/tf);    // angle along the circle
-    while (theta >  M_PIf) theta -= (2.0f * M_PIf);  // always wrap input angle to -PI..PI
-    while (theta < -M_PIf) theta += (2.0f * M_PIf);
+    theta = wrapPif(theta);
 
     // position refs
     tt_pos_ref[0] = tt_origin.V.X + R*cosf(theta);
@@ -197,8 +197,7 @@ void getRefsTrajectoryTracker(float p) {
             tt_acc_ref[i] = 0.0f;
         }
         float psi = tt_spin_yaw0 + p;
-        while (psi >  M_PIf) psi -= (2.0f * M_PIf);
-        while (psi < -M_PIf) psi += (2.0f * M_PIf);
+        psi = wrapPif(psi);
         tt_yaw_ref = psi;
         tt_yaw_rate_ref = tt_speed_factor;
         posSpNed.trackPsi = true; // spinning only makes sense with heading tracked
@@ -207,8 +206,12 @@ void getRefsTrajectoryTracker(float p) {
 
     // position refs
 #define MAX_SPIRAL_ANGLE (6.f*2.f*M_PIf)
-    while (p > MAX_SPIRAL_ANGLE) {
-        p -= MAX_SPIRAL_ANGLE;
+    if (p > MAX_SPIRAL_ANGLE) {
+        // to (0, MAX_SPIRAL_ANGLE] like subtracting it until done, but always ends (Inf gives NaN)
+        p = fmodf(p, MAX_SPIRAL_ANGLE);
+        if (p <= 0.f) {
+            p += MAX_SPIRAL_ANGLE;
+        }
     }
 
     float R;

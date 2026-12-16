@@ -173,6 +173,34 @@ TEST(MathsUnittest, TestConstrainf)
     EXPECT_FLOAT_EQ(constrainf(0, 1.0f, 2.0f), 1.0f);
 }
 
+TEST(MathsUnittest, TestWrapPif)
+{
+    // in range: unchanged, also the bounds
+    EXPECT_EQ(wrapPif(0.0f), 0.0f);
+    EXPECT_EQ(wrapPif(1.0f), 1.0f);
+    EXPECT_EQ(wrapPif(M_PIf), M_PIf);
+    EXPECT_EQ(wrapPif(-M_PIf), -M_PIf);
+
+    // one or more turns off
+    EXPECT_NEAR(wrapPif(3.2f), 3.2f - 2.0f * M_PIf, 1e-6f);
+    EXPECT_NEAR(wrapPif(-3.2f), -3.2f + 2.0f * M_PIf, 1e-6f);
+    EXPECT_NEAR(wrapPif(7.0f), 7.0f - 2.0f * M_PIf, 1e-6f);
+    EXPECT_NEAR(wrapPif(-25.1f), -25.1f + 8.0f * M_PIf, 1e-5f);
+
+    // values where "while (a > pi) a -= 2 pi" never ends (a - 2 pi == a in float): in range
+    const float huge[] = { 1.4e8f, -1.4e8f, 1e30f, -1e30f, FLT_MAX };
+    for (unsigned i = 0; i < sizeof(huge) / sizeof(huge[0]); i++) {
+        const float w = wrapPif(huge[i]);
+        EXPECT_LE(w, M_PIf);
+        EXPECT_GE(w, -M_PIf);
+    }
+
+    // Inf gives NaN, NaN stays NaN (no endless loop)
+    EXPECT_TRUE(isnan(wrapPif(INFINITY)));
+    EXPECT_TRUE(isnan(wrapPif(-INFINITY)));
+    EXPECT_TRUE(isnan(wrapPif(NAN)));
+}
+
 TEST(MathsUnittest, TestDegreesToRadians)
 {
     EXPECT_FLOAT_EQ(degreesToRadians(0), 0.0f);

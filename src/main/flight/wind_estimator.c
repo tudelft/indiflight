@@ -36,8 +36,10 @@
 
 static float wrapPi(float a)
 {
-    while (a >  M_PIf) a -= 2.f * M_PIf;
-    while (a < -M_PIf) a += 2.f * M_PIf;
+    // as wrapPif() in common/maths.h (this core doesn't include it, to stay free of FC headers): always ends
+    if (a > M_PIf || a < -M_PIf) {
+        a = remainderf(a, 2.f * M_PIf);
+    }
     return a;
 }
 

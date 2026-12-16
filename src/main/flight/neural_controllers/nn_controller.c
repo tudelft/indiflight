@@ -105,8 +105,7 @@ void nn_control(const float world_state[16], float motor_cmds[4]) {
 
     // Get the heading of the drone in gate frame
     float yaw_rel = yaw - target_yaw;
-    while (yaw_rel > M_PI) {yaw_rel -= 2*M_PI;}
-    while (yaw_rel < -M_PI) {yaw_rel += 2*M_PI;}
+    yaw_rel = remainderf(yaw_rel, 2.f * (float)M_PI); // to [-pi, pi]; a while loop never ends for Inf
 
     // Get the neural network input
     float nn_input[16+4*GATES_AHEAD];
