@@ -4,7 +4,7 @@ If the CPU faults, the firmware saves where it happened. Faults are a write thro
 pointer, a corrupted function pointer, a stack overflow, an undefined instruction, or an
 interrupt without a handler. The record survives the reset and a later power cycle, and the
 CLI command `fault` shows it. A plain hang (an endless loop without a fault) is **not**
-recorded.
+recorded: see "Hangs are not recorded" below.
 
 Supported on STM32H7 (MTKS-H743). On other MCUs the handler records into normal RAM and
 freezes, so the record can only be read with a debugger.
@@ -151,6 +151,59 @@ without a chip erase keeps the record, but the ELF must then still be the old on
 | `mmfar`, `bfar` | Faulting data address, valid only if the `# cause` line shows it. |
 | `arming`, `modes` | `armingFlags`, `flightModeFlags` (bits as in `fc/runtime_config.h`). |
 | `flags` | 1 fault inside the handler, 2 stack frame not readable, 4 FPU frame, 8 froze, 16 armed. |
+
+## Hangs are not recorded
+
+A hang is a loop that never ends without a fault: a software loop, or a wait for a hardware
+flag that never comes, in the main loop or in an interrupt. It leaves no record. In flight
+it looks like this:
+
+- No new DShot frames go out, because they are sent from the main loop. The ESCs stop after
+  their signal-loss timeout (AM32: 0.5 s).
+- The blackbox log ends without a disarm.
+- The LEDs freeze in their in-flight state (LED0 on while armed).
+- Interrupts keep running, unless the hang is in one of them.
+
+There is no watchdog in normal operation. The independent watchdog is started only inside the
+fault handler. So after a crash with no fault record and no reset, a hang is the most likely
+cause. Two rarer causes look the same:
+
+- a fault inside the HardFault handler itself: the core stops without a reset, and the record
+  is lost at power-off;
+- a hardware freeze: a supply dip that doesn't trigger a brown-out reset (no BOR level is
+  configured), or a failed HSE crystal (clock security is off).
+
+Numeric errors never hang the FC by themselves. NaN and Inf don't trap; they propagate. NaN at
+the motor output becomes DShot 0 (stop), Inf saturates. The control allocation stops after at
+most 100 iterations. The exception was angle wraps written as `while (a > pi) a -= 2 pi`, which
+never end for an Inf or a value above about 1.3e8. They are now `wrapPif()` (`common/maths.h`)
+or `fmodf()`.
+
+### A hang detector: not implemented
+
+Only proposed, held off on 2026-12-16. A watchdog that the main loop must feed. Its early-warning
+interrupt would record the code address of the hang like a fault, then reset; arming would then
+be blocked as after a fault. Downsides:
+
+1. **A false trigger kills a healthy flight.** Anything that legitimately blocks the main loop
+   longer than the timeout resets the FC in the air, and the arming block keeps the craft down.
+   The timeout must be well above the slowest normal loop iteration, about 100 to 250 ms. A real
+   hang costs the craft anyway, so a true trigger loses nothing.
+2. **It can't be stopped once started.** That is true of both STM32 watchdogs (IWDG, WWDG). Every
+   long blocking operation must feed it, or it may start only at the first arm and then run until
+   the next reset. Examples:
+   - saving the config: erasing a 128 KB flash sector takes about 1 to 2 s;
+   - erasing the blackbox flash;
+   - gyro calibration, `delay()` at boot (also `faultRecorderIndicate()`);
+   - the CLI, MSP, the jump to the bootloader (DFU).
+
+   A missed feed shows up as a reset while disarmed: annoying, but safe.
+3. **It doesn't always say where it hung.** The address comes from the early-warning interrupt
+   (WWDG EWI). That interrupt can't run if the hang is in an interrupt of higher priority or with
+   interrupts disabled, for example a UART re-init waiting inside the RX interrupt. The FC still
+   resets, but the record then says only "watchdog reset", without the address.
+4. **Debugger:** the watchdog must be frozen while the core is halted (one DBGMCU bit). Otherwise
+   every breakpoint resets the FC.
 
 ## With a debugger
 

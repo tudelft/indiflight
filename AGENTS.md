@@ -602,7 +602,8 @@ The tests are in `src/test/unit/*_unittest.cc`, use googletest, and are built by
   ```
 
   `<dir>` must contain a `libBlocksRuntime.a`. An empty one is enough if the tests don't use blocks: `ar rcs libBlocksRuntime.a empty.o`.
-- **Known failures on this branch:** `blackbox_unittest` currently doesn't build, because `solveActiveSet.h` is not on the include path.
+  If the link fails with `cannot find -lstdc++`, also add `-L/usr/lib/gcc/x86_64-linux-gnu/13`.
+- **Known failures on this branch:** `blackbox_unittest` and `cli_unittest` currently don't build, because `solveActiveSet.h` is not on the include path.
 - **What makes a useful test:** see `blackbox_download_unittest.cc` for a test that replaces a driver with an adversarial fake. Its fake asyncfatfs randomly delays, splits and stalls operations, and the test checks the module's invariants, such as that no file handles leak and the working directory is restored.
 
 ## Blackbox log transfer over MSP (brief)
