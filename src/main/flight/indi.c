@@ -243,9 +243,13 @@ void getSetpoints(timeUs_t current) {
 #define INDI_SIDESLIP_GAIN_POS (DEGREES_TO_RADIANS(15.f)) // deg/s per m/s/s of ay
         // coordinate turn
         //indiRun.rateSpBodyCommanded = coordinateTurn();
-        fp_vector_t sideslipCorrection;
-        sideslipCorrection = sideslipStabilization(INDI_SIDESLIP_GAIN_POS);
-        VEC3_SCALAR_MULT_ADD(indiRun.rateSpBodyCommanded, 1.f, sideslipCorrection);
+        // not with NDI: it is a hover mapping and tracks the yaw itself, so a yaw rate from the
+        // spanwise specific force (drag in wind, spin) would only disturb it
+        if (posActiveAttitudeMapping() != POSITION_ATTITUDE_MAPPING_NDI) {
+            fp_vector_t sideslipCorrection;
+            sideslipCorrection = sideslipStabilization(INDI_SIDESLIP_GAIN_POS);
+            VEC3_SCALAR_MULT_ADD(indiRun.rateSpBodyCommanded, 1.f, sideslipCorrection);
+        }
 #endif
     } else
 #endif
