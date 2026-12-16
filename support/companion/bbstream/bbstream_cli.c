@@ -11,6 +11,10 @@
  *   decoder : drains the ring into bbs_feed(), decodes and writes the CSV.
  * The 16-byte PL011 FIFO must be served by the kernel interrupt handler; this program can only make
  * sure that user space reads promptly. Whatever is lost anyway is caught by the packet CRCs.
+ *
+ * When the stream stops (the FC froze, crashed or lost power) everything still buffered is decoded, written
+ * and fdatasync'ed after -i ms (default 500) without bytes, so that it is on the SD card even if the Pi loses
+ * power next. Without that it would sit in memory until the program ends.
  */
 #define _GNU_SOURCE
 #include "bbstream.h"
@@ -65,6 +69,12 @@ static int low_latency = 1;  // -L clears it
 static int backpressure;  // files and pipes can wait for the decoder, a serial port cannot
 
 static void on_sigint(int s) { (void) s; stop = 1; }
+
+static void flush_file(FILE *f, const char *path)
+{
+    if (!f) return;
+    if (fflush(f) || fdatasync(fileno(f))) perror(path);
+}
 
 /* ---------------------------------------------------------------- CSV output, written as rows arrive */
 
@@ -299,9 +309,11 @@ static void usage(const char *a0)
 {
     fprintf(stderr,
         "usage: %s (-d tty | -f file|-) [-b baud] [-o out.csv] [-r out.BFL] [-H params.csv] [-n decode_bytes] [-g header_gap_ms]\n"
-        "       [-p rt_prio] [-c reader_cpu] [-L] [-v]\n"
+        "       [-i idle_flush_ms] [-p rt_prio] [-c reader_cpu] [-L] [-v]\n"
         "  -r  also write the log as received (a .BFL for blackbox_decode / the log tools)\n"
         "  -H  write the header values (as blackbox_decode --save-headers) to a CSV, rewritten for every new header\n"
+        "  -i  after this long without bytes (FC froze or lost power), decode what is buffered and write it to disk\n"
+        "      (fflush + fdatasync), default 500, 0 = only at exit\n"
         "  -L  do not set ASYNC_LOW_LATENCY on the serial port\n", a0);
 }
 
@@ -311,9 +323,10 @@ int main(int argc, char **argv)
     long baud = 2000000;
     unsigned decode_bytes = 0;
     int header_gap_ms = 0;
+    int idle_flush_ms = 500;
     int verbose = 0, opt;
 
-    while ((opt = getopt(argc, argv, "d:f:b:o:r:H:n:g:p:c:Lvh")) != -1) {
+    while ((opt = getopt(argc, argv, "d:f:b:o:r:H:n:g:i:p:c:Lvh")) != -1) {
         switch (opt) {
         case 'd': dev = optarg; break;
         case 'f': file = optarg; break;
@@ -323,6 +336,7 @@ int main(int argc, char **argv)
         case 'H': params = optarg; break;
         case 'n': decode_bytes = (unsigned) atoi(optarg); break;
         case 'g': header_gap_ms = atoi(optarg); break;
+        case 'i': idle_flush_ms = atoi(optarg); break;
         case 'p': rt_prio = atoi(optarg); break;
         case 'c': reader_cpu = atoi(optarg); break;
         case 'L': low_latency = 0; break;
@@ -377,6 +391,9 @@ int main(int argc, char **argv)
     // link utilisation: bytes received per second against what the baud rate can carry (8N1 = 10 bits/byte)
     uint64_t last_bytes = 0;
     double util_max = 0;
+    // idle flush: time the decoder last took bytes from the ring, and whether they have been flushed since
+    double last_rx_ms = mono_ms();
+    bool unflushed = false;
     for (;;) {
         size_t tail = atomic_load_explicit(&ring_tail, memory_order_relaxed);
         size_t head = atomic_load_explicit(&ring_head, memory_order_acquire);
@@ -399,9 +416,22 @@ int main(int argc, char **argv)
                 tail += n;
             }
             atomic_store_explicit(&ring_tail, tail, memory_order_release);
+            last_rx_ms = mono_ms();
+            unflushed = true;
         } else if (atomic_load(&reader_done)) {
             break;
         } else {
+            if (unflushed && idle_flush_ms > 0 && mono_ms() - last_rx_ms >= idle_flush_ms) {
+                // the stream stopped without an end (FC freeze, crash, brownout): get everything onto the disk.
+                // Decoding now is safe if the stream resumes: a frame cut off by the end of the window is not
+                // trusted and is decoded again with the next window, and overlapping rows are skipped.
+                // The reader keeps filling the ring meanwhile, so a slow SD card cannot lose bytes.
+                bbs_decode(b);
+                flush_file(csv.f, out);
+                flush_file(csv.bfl, bfl);
+                unflushed = false;
+                if (verbose) fprintf(stderr, "stream idle for %d ms: buffered data decoded and written to disk\n", idle_flush_ms);
+            }
             nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
         }
         if (verbose && time(NULL) != last_status) {

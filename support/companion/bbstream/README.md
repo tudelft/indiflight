@@ -111,6 +111,11 @@ to SI units. The one exception: the time column is unwrapped to 64 bit.
   it runs `SCHED_FIFO` (`-p`, needs root or `CAP_SYS_NICE`), with its ring locked in RAM (not `mlockall`: that would pin every later allocation too) and optionally pinned to a core (`-c`).
   The decoder thread drains the ring, so a slow decode (about 10 ms worst case on a PC) cannot stall the UART read. If it ever
   falls more than 5 s behind, data is dropped and counted (`ring drops`).
+- When the stream stops without the end of a log (FC freeze, crash, brownout), `-i` ms (default 500) after the last
+  byte everything buffered is decoded, written and `fdatasync`ed, so it survives the Pi losing power next. Without
+  this, up to `decode_every_bytes` (64 kB, ~330 ms) of undecoded data plus the 64 kB stdio buffers of the CSV and
+  `.BFL` stayed in memory until the program exited. A stream that resumes afterwards decodes exactly as without
+  the pause. Data still in the page cache when the Pi dies at the *same* instant as the FC can still be lost.
 - `low_latency` is set on the tty and it is put in raw mode, 8N1, no flow control.
 - The parser prints diagnostics for ordinary conditions; they are silenced while it runs (`library_stderr` to keep them).
 - For files and pipes the reader waits for the decoder (no drops); a serial port cannot be stopped, so there the
